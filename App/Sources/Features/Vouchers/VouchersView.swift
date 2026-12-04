@@ -1,0 +1,673 @@
+import SwiftUI
+import AppKit
+import ChiffresCore
+import ChiffresPDF
+
+struct VouchersView: View {
+    @Environment(AppState.self) private var appState
+
+    @State private var searchText = ""
+    @State private var filter: VoucherFilter = .all
+    @State private var selectedVoucherId: String?
+    @State private var draft: Voucher?
+    @State private var showPDFPreview = true
+    @State private var previewPDFData: Data?
+
+    enum VoucherFilter: String, CaseIterable, Identifiable {
+        case all = "All"
+        case active = "Pending & Active"
+        case pending = "Pending Review"
+        case used = "Used"
+        case closed = "Rejected / Expired"
+
+        var id: String { rawValue }
+    }
+
+    private var filteredVouchers: [Voucher] {
+        appState.vouchers.filter { v in
+            guard !v.archived else { return false }
+            let eff = v.effectiveStatus
+            switch filter {
+            case .all: break
+            case .active: guard eff == .pending || eff == .issued else { return false }
+            case .pending: guard eff == .pending else { return false }
+            case .used: guard eff == .redeemed else { return false }
+            case .closed: guard eff == .rejected || eff == .expired else { return false }
+            }
+
+            let q = searchText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            if !q.isEmpty {
+                let hay = "\(v.code) \(v.buyerName) \(v.buyerEmail) \(v.recipientName) \(v.serviceName) \(v.stripePaymentIntentId ?? "")".lowercased()
+                if !hay.contains(q) { return false }
+            }
+            return true
+        }
+    }
+
+    var body: some View {
+        ResizableSplitView(
+            initialLeadingWidth: 320,
+            minLeadingWidth: 270,
+            maxLeadingWidth: 420,
+            minTrailingWidth: 560
+        ) {
+            voucherListColumn
+        } trailing: {
+            if let _ = draft {
+                voucherDetailPane
+            } else {
+                ContentUnavailableView(
+                    "No Voucher Selected",
+                    systemImage: "giftcard",
+                    description: Text("Create a manual voucher or pull paid vouchers from Stripe.")
+                )
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+        }
+        .onAppear {
+            if selectedVoucherId == nil {
+                selectedVoucherId = filteredVouchers.first?.id
+            }
+            loadSelectedVoucher()
+        }
+        .onChange(of: selectedVoucherId) { _, _ in loadSelectedVoucher() }
+        .onChange(of: appState.vouchers) { _, _ in
+            if let sid = selectedVoucherId, let updated = appState.vouchers.first(where: { $0.id == sid }) {
+                if draft?.id != updated.id || draft?.updatedAt != updated.updatedAt {
+                    draft = updated
+                    refreshPreview()
+                }
+            } else if selectedVoucherId == nil {
+                selectedVoucherId = filteredVouchers.first?.id
+                loadSelectedVoucher()
+            }
+        }
+        .onChange(of: draft) { _, _ in refreshPreview() }
+    }
+
+    // MARK: - Left Column: Filterable Voucher List with One-Click Used Tick
+
+    private var voucherListColumn: some View {
+        VStack(spacing: 0) {
+            VStack(spacing: 8) {
+                HStack(spacing: 6) {
+                    Text("Vouchers")
+                        .font(.headline)
+                    Spacer()
+
+                    Button {
+                        Task { await appState.syncStripeVouchers(fullBackfill: false) }
+                    } label: {
+                        if appState.isSyncingStripe {
+                            ProgressView().controlSize(.small)
+                        } else {
+                            Label("Sync Stripe", systemImage: "arrow.triangle.2.circlepath")
+                        }
+                    }
+                    .controlSize(.small)
+                    .disabled(appState.isSyncingStripe)
+                    .help(appState.hasConfiguredStripeKey ? "Pull new succeeded vouchers from Stripe (read-only)" : "Configure your read-only Stripe key in Settings first")
+
+                    Button {
+                        createVoucher()
+                    } label: {
+                        Label("New", systemImage: "plus")
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.small)
+                }
+
+                TextField("Search code, buyer, recipient, service...", text: $searchText)
+                    .textFieldStyle(.roundedBorder)
+
+                Picker("Filter", selection: $filter) {
+                    ForEach(VoucherFilter.allCases) { opt in
+                        Text(opt.rawValue).tag(opt)
+                    }
+                }
+                .labelsHidden()
+                .pickerStyle(.menu)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .padding(14)
+
+            Divider()
+
+            if filteredVouchers.isEmpty {
+                ContentUnavailableView(
+                    "No Vouchers",
+                    systemImage: "giftcard",
+                    description: Text(appState.vouchers.isEmpty
+                        ? "Click + New to create a voucher or Sync Stripe to pull paid website vouchers."
+                        : "No vouchers match this filter.")
+                )
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                List(filteredVouchers, selection: $selectedVoucherId) { voucher in
+                    voucherRow(voucher)
+                        .tag(voucher.id)
+                }
+                .listStyle(.inset)
+            }
+
+            Divider()
+
+            HStack {
+                let openCount = filteredVouchers.filter { $0.effectiveStatus == .issued || $0.effectiveStatus == .pending }.count
+                Text("\(filteredVouchers.count) voucher(s) • \(openCount) open")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                Spacer()
+                let openSum = filteredVouchers
+                    .filter { $0.effectiveStatus == .issued || $0.effectiveStatus == .pending }
+                    .reduce(Decimal.zero) { $0 + $1.voucherValueDecimal }
+                Text(SwissFormat.amount(openSum, currency: "CHF"))
+                    .font(.caption.weight(.semibold).monospacedDigit())
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 8)
+            .background(.bar)
+        }
+    }
+
+    private func voucherRow(_ voucher: Voucher) -> some View {
+        HStack(alignment: .top, spacing: 10) {
+            // Instant one-click tick to mark Used / Active
+            Button {
+                quickToggleUsed(voucher)
+            } label: {
+                Image(systemName: voucher.isUsed ? "checkmark.circle.fill" : "circle")
+                    .font(.title3)
+                    .foregroundStyle(voucher.isUsed ? Color.green : Color.secondary)
+            }
+            .buttonStyle(.plain)
+            .padding(.top, 2)
+            .help(voucher.isUsed ? "Marked Used — click to mark Active again" : "Tick when voucher has been used")
+
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(spacing: 6) {
+                    Text(voucher.code.isEmpty ? "Voucher" : voucher.code)
+                        .font(.headline.monospacedDigit())
+                        .strikethrough(voucher.isUsed, color: .secondary)
+                    if voucher.source == .stripe {
+                        Text("Stripe")
+                            .font(.caption2.weight(.medium))
+                            .padding(.horizontal, 5)
+                            .padding(.vertical, 1)
+                            .background(Color.indigo.opacity(0.15), in: Capsule())
+                            .foregroundStyle(.indigo)
+                    }
+                    if voucher.hasAmountDiscrepancy {
+                        Image(systemName: "exclamationmark.triangle.fill")
+                            .font(.caption)
+                            .foregroundStyle(.orange)
+                            .help("Stripe amount_received differs from metadata.originalAmount")
+                    }
+                    Spacer()
+                    Text(SwissFormat.amount(voucher.voucherValueDecimal, currency: voucher.currencyCode))
+                        .font(.callout.weight(.semibold).monospacedDigit())
+                }
+
+                Text(voucher.displayTitle)
+                    .font(.subheadline.weight(.medium))
+                    .lineLimit(1)
+
+                let peopleLine = [
+                    voucher.recipientName.isEmpty ? nil : "Pour : \(voucher.recipientName)",
+                    voucher.buyerName.isEmpty ? (voucher.buyerEmail.isEmpty ? nil : voucher.buyerEmail) : "Par : \(voucher.buyerName)"
+                ].compactMap { $0 }.joined(separator: " • ")
+
+                if !peopleLine.isEmpty {
+                    Text(peopleLine)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+
+                HStack {
+                    Text(SwissFormat.date(voucher.purchaseDate))
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                    if voucher.deliveryType == .printed {
+                        Text("Printed")
+                            .font(.caption2)
+                            .padding(.horizontal, 5)
+                            .padding(.vertical, 1)
+                            .background(Color.secondary.opacity(0.14), in: Capsule())
+                    }
+                    Spacer()
+                    VoucherStatusBadge(voucher: voucher)
+                }
+            }
+        }
+        .padding(.vertical, 4)
+        .opacity(voucher.isUsed || voucher.status == .rejected ? 0.72 : 1.0)
+    }
+
+    // MARK: - Right Detail Pane + Live PDF Preview
+
+    private var voucherDetailPane: some View {
+        VStack(spacing: 0) {
+            detailToolbar
+            Divider()
+
+            if showPDFPreview {
+                ResizableSplitView(
+                    initialLeadingWidth: 460,
+                    minLeadingWidth: 380,
+                    maxLeadingWidth: 700,
+                    minTrailingWidth: 340
+                ) {
+                    detailFormScroll
+                } trailing: {
+                    VStack(spacing: 0) {
+                        HStack {
+                            Label("Live Voucher PDF Preview", systemImage: "doc.viewfinder")
+                                .font(.caption.weight(.semibold))
+                            Spacer()
+                            if let layoutId = draft?.layoutId,
+                               let layout = appState.voucherLayouts.first(where: { $0.id == layoutId }) {
+                                Text(layout.config.pageFormat.shortName)
+                                    .font(.caption2.weight(.semibold))
+                                    .padding(.horizontal, 6)
+                                    .padding(.vertical, 2)
+                                    .background(Color.secondary.opacity(0.16), in: Capsule())
+                            }
+                        }
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 7)
+                        .background(.bar)
+                        Divider()
+                        PDFPreviewView(pdfData: previewPDFData)
+                    }
+                }
+            } else {
+                detailFormScroll
+            }
+        }
+    }
+
+    private var detailToolbar: some View {
+        HStack(spacing: 10) {
+            if let v = draft {
+                Text(v.code.isEmpty ? "Voucher" : v.code)
+                    .font(.title3.weight(.semibold).monospacedDigit())
+                VoucherStatusBadge(voucher: v)
+
+                Spacer()
+
+                if v.status == .pending {
+                    Button {
+                        draft?.status = .issued
+                        saveDraft()
+                    } label: {
+                        Label("Accept & Issue", systemImage: "checkmark.seal")
+                    }
+                    .buttonStyle(.borderedProminent)
+                }
+
+                Button {
+                    toggleDraftUsed()
+                } label: {
+                    Label(v.isUsed ? "Mark Unused" : "Mark Used", systemImage: v.isUsed ? "arrow.uturn.backward.circle" : "checkmark.circle.fill")
+                }
+                .buttonStyle(.bordered)
+                .tint(v.isUsed ? .secondary : .green)
+
+                Button("Save") { saveDraft() }
+                    .keyboardShortcut("s", modifiers: .command)
+
+                Button {
+                    saveDraft(silent: true)
+                    if let current = draft {
+                        appState.exportVoucherPDF(current)
+                    }
+                } label: {
+                    Label("Export PDF", systemImage: "square.and.arrow.up")
+                }
+                .keyboardShortcut("e", modifiers: .command)
+
+                Menu("More") {
+                    Button("Mark Active (Issued)") {
+                        draft?.status = .issued
+                        draft?.redeemedAt = nil
+                        saveDraft()
+                    }
+                    Button("Mark Rejected / Refunded", role: .destructive) {
+                        draft?.status = .rejected
+                        saveDraft()
+                    }
+                    Divider()
+                    Button("Delete Voucher", role: .destructive) { deleteSelected() }
+                }
+
+                Toggle(isOn: $showPDFPreview) {
+                    Image(systemName: "sidebar.right")
+                }
+                .toggleStyle(.button)
+                .help("Toggle Live Voucher PDF Preview")
+            }
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
+        .background(.bar)
+    }
+
+    private var detailFormScroll: some View {
+        ScrollView {
+            if let v = draft {
+                VStack(alignment: .leading, spacing: 16) {
+                    if v.hasAmountDiscrepancy {
+                        HStack(spacing: 10) {
+                            Image(systemName: "exclamationmark.triangle.fill")
+                                .foregroundStyle(.orange)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("Stripe Amount Discrepancy Detected")
+                                    .font(.callout.weight(.semibold))
+                                Text("Stripe received \(SwissFormat.amount(v.amountPaidDecimal, currency: v.currencyCode)) (minus \(SwissFormat.amount(v.shippingFeeDecimal, currency: v.currencyCode)) shipping = \(SwissFormat.amount(v.voucherValueDecimal, currency: v.currencyCode))), whereas metadata.originalAmount reported \(v.metadataOriginalAmountCHF ?? "—") CHF. Chiffres trusts Stripe amount_received.")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
+                        .padding(10)
+                        .background(Color.orange.opacity(0.1), in: RoundedRectangle(cornerRadius: 8))
+                    }
+
+                    GroupBox("Voucher Details") {
+                        Grid(alignment: .leading, horizontalSpacing: 14, verticalSpacing: 10) {
+                            GridRow {
+                                LabeledContent("Code") {
+                                    TextField("BC-2026-0001", text: binding(\.code))
+                                        .textFieldStyle(.roundedBorder)
+                                }
+                                LabeledContent("Status") {
+                                    Picker("", selection: binding(\.status)) {
+                                        ForEach(VoucherStatus.allCases) { st in
+                                            Text(st.displayName).tag(st)
+                                        }
+                                    }
+                                    .labelsHidden()
+                                }
+                            }
+                            GridRow {
+                                LabeledContent("Type") {
+                                    Picker("", selection: binding(\.voucherType)) {
+                                        ForEach(VoucherType.allCases) { t in
+                                            Text(t.displayName).tag(t)
+                                        }
+                                    }
+                                    .labelsHidden()
+                                }
+                                LabeledContent("Delivery") {
+                                    Picker("", selection: binding(\.deliveryType)) {
+                                        ForEach(VoucherDeliveryType.allCases) { d in
+                                            Text(d.displayName).tag(d)
+                                        }
+                                    }
+                                    .labelsHidden()
+                                }
+                            }
+                            if v.voucherType == .service {
+                                GridRow {
+                                    LabeledContent("Service Name") {
+                                        TextField("e.g. Massage sur-mesure", text: binding(\.serviceName))
+                                            .textFieldStyle(.roundedBorder)
+                                    }
+                                    LabeledContent("Service ID") {
+                                        TextField("optional slug", text: binding(\.serviceId))
+                                            .textFieldStyle(.roundedBorder)
+                                    }
+                                }
+                            }
+                            GridRow {
+                                LabeledContent("Voucher Value (CHF)") {
+                                    TextField("100.00", text: binding(\.voucherValueCHF))
+                                        .textFieldStyle(.roundedBorder)
+                                }
+                                LabeledContent("Shipping Fee (CHF)") {
+                                    TextField("0", text: binding(\.shippingFeeCHF))
+                                        .textFieldStyle(.roundedBorder)
+                                }
+                            }
+                            GridRow {
+                                LabeledContent("Total Paid (CHF)") {
+                                    TextField("100.00", text: binding(\.amountPaidCHF))
+                                        .textFieldStyle(.roundedBorder)
+                                }
+                                LabeledContent("Paid") {
+                                    Toggle("Payment received", isOn: binding(\.isPaid))
+                                }
+                            }
+                            GridRow {
+                                LabeledContent("Layout") {
+                                    Picker("", selection: binding(\.layoutId)) {
+                                        ForEach(appState.voucherLayouts.filter { !$0.archived }) { l in
+                                            Text(l.name).tag(Optional(l.id))
+                                        }
+                                    }
+                                    .labelsHidden()
+                                }
+                                LabeledContent("Language") {
+                                    Picker("", selection: binding(\.language)) {
+                                        ForEach(DocumentLanguage.allCases) { lang in
+                                            Text(lang.displayName).tag(lang)
+                                        }
+                                    }
+                                    .labelsHidden()
+                                }
+                            }
+                            GridRow {
+                                LabeledContent("Purchase Date") {
+                                    DatePicker("", selection: binding(\.purchaseDate), displayedComponents: .date)
+                                        .labelsHidden()
+                                }
+                                LabeledContent("Valid Until") {
+                                    DatePicker("", selection: Binding(
+                                        get: { draft?.validUntil ?? Calendar.current.date(byAdding: .year, value: 1, to: v.purchaseDate) ?? v.purchaseDate },
+                                        set: { draft?.validUntil = $0 }
+                                    ), displayedComponents: .date)
+                                    .labelsHidden()
+                                }
+                            }
+                        }
+                        .padding(6)
+                    }
+
+                    GroupBox("Buyer & Recipient") {
+                        Grid(alignment: .leading, horizontalSpacing: 14, verticalSpacing: 10) {
+                            GridRow {
+                                LabeledContent("Recipient (Destinataire)") {
+                                    TextField("Optional recipient name", text: binding(\.recipientName))
+                                        .textFieldStyle(.roundedBorder)
+                                }
+                                LabeledContent("Buyer Name") {
+                                    TextField("Marie Dupont", text: binding(\.buyerName))
+                                        .textFieldStyle(.roundedBorder)
+                                }
+                            }
+                            GridRow {
+                                LabeledContent("Buyer Email") {
+                                    TextField("marie@example.ch", text: binding(\.buyerEmail))
+                                        .textFieldStyle(.roundedBorder)
+                                }
+                                Spacer()
+                            }
+                        }
+                        .padding(6)
+                    }
+
+                    GroupBox("Redemption & Notes") {
+                        VStack(alignment: .leading, spacing: 10) {
+                            HStack {
+                                Toggle("Voucher has been used (Redeemed)", isOn: Binding(
+                                    get: { draft?.isUsed ?? false },
+                                    set: { isNowUsed in
+                                        draft?.status = isNowUsed ? .redeemed : .issued
+                                        draft?.redeemedAt = isNowUsed ? (draft?.redeemedAt ?? Date()) : nil
+                                    }
+                                ))
+                                Spacer()
+                                if v.isUsed {
+                                    DatePicker("Used on", selection: Binding(
+                                        get: { draft?.redeemedAt ?? Date() },
+                                        set: { draft?.redeemedAt = $0 }
+                                    ), displayedComponents: .date)
+                                    .fixedSize()
+                                }
+                            }
+
+                            TextField("Redemption note (e.g. Redeemed during 60 min session)", text: binding(\.redemptionNotes))
+                                .textFieldStyle(.roundedBorder)
+
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text("Internal Notes")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                                TextEditor(text: binding(\.notes))
+                                    .font(.callout)
+                                    .frame(minHeight: 54, maxHeight: 100)
+                                    .border(Color.secondary.opacity(0.2))
+                            }
+                        }
+                        .padding(6)
+                    }
+
+                    if v.source == .stripe || v.stripePaymentIntentId != nil {
+                        GroupBox("Stripe PaymentIntent (Read-Only Sync)") {
+                            VStack(alignment: .leading, spacing: 6) {
+                                if let pi = v.stripePaymentIntentId {
+                                    HStack {
+                                        Text("PaymentIntent ID:")
+                                            .font(.caption)
+                                            .foregroundStyle(.secondary)
+                                        Text(pi)
+                                            .font(.caption.monospaced())
+                                            .textSelection(.enabled)
+                                        Spacer()
+                                        Button("Copy") {
+                                            NSPasteboard.general.clearContents()
+                                            NSPasteboard.general.setString(pi, forType: .string)
+                                            appState.showToast("Copied \(pi)")
+                                        }
+                                        .controlSize(.mini)
+                                    }
+                                }
+                                if let orig = v.serviceOriginalPriceDecimal, let disc = v.serviceVoucherPriceDecimal {
+                                    Text("Catalog Price: \(SwissFormat.amount(orig, currency: "CHF")) → Voucher Price: \(SwissFormat.amount(disc, currency: "CHF"))")
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
+                                }
+                                if !v.stripeDescription.isEmpty {
+                                    Text(v.stripeDescription)
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
+                                        .textSelection(.enabled)
+                                }
+                                if let syncedAt = v.stripeSyncedAt {
+                                    Text("Last synced: \(SwissFormat.date(syncedAt))")
+                                        .font(.caption2)
+                                        .foregroundStyle(.tertiary)
+                                }
+                            }
+                            .padding(6)
+                        }
+                    }
+                }
+                .padding(16)
+            }
+        }
+    }
+
+    // MARK: - Actions
+
+    private func binding<T>(_ keyPath: WritableKeyPath<Voucher, T>) -> Binding<T> {
+        Binding(
+            get: { draft![keyPath: keyPath] },
+            set: { draft?[keyPath: keyPath] = $0 }
+        )
+    }
+
+    private func loadSelectedVoucher() {
+        if let id = selectedVoucherId, let found = appState.vouchers.first(where: { $0.id == id }) {
+            draft = found
+            refreshPreview()
+        } else {
+            draft = nil
+            previewPDFData = nil
+        }
+    }
+
+    private func refreshPreview() {
+        guard let v = draft else {
+            previewPDFData = nil
+            return
+        }
+        previewPDFData = appState.renderVoucherPDF(for: v)
+    }
+
+    private func createVoucher() {
+        guard let store = appState.store else { return }
+        do {
+            let created = try store.createManualVoucher()
+            appState.reloadAll()
+            selectedVoucherId = created.id
+            draft = created
+            refreshPreview()
+            appState.showToast("Created voucher \(created.code)")
+        } catch {
+            appState.errorAlertMessage = error.localizedDescription
+        }
+    }
+
+    private func quickToggleUsed(_ voucher: Voucher) {
+        guard let store = appState.store else { return }
+        do {
+            let updated = try store.toggleVoucherRedeemed(id: voucher.id, used: !voucher.isUsed)
+            appState.reloadAll()
+            if draft?.id == updated.id {
+                draft = updated
+            }
+            appState.showToast(updated.isUsed ? "Marked \(updated.code) as Used" : "Marked \(updated.code) as Active")
+        } catch {
+            appState.errorAlertMessage = error.localizedDescription
+        }
+    }
+
+    private func toggleDraftUsed() {
+        guard let v = draft else { return }
+        quickToggleUsed(v)
+    }
+
+    private func saveDraft(silent: Bool = false) {
+        guard let store = appState.store, var v = draft else { return }
+        if v.status == .redeemed && v.redeemedAt == nil {
+            v.redeemedAt = Date()
+        } else if v.status != .redeemed {
+            v.redeemedAt = nil
+        }
+        do {
+            try store.saveVoucher(v)
+            draft = v
+            appState.reloadAll()
+            refreshPreview()
+            if !silent {
+                appState.showToast("Saved voucher \(v.code)")
+            }
+        } catch {
+            appState.errorAlertMessage = error.localizedDescription
+        }
+    }
+
+    private func deleteSelected() {
+        guard let store = appState.store, let id = draft?.id else { return }
+        do {
+            try store.deleteVoucher(id: id)
+            draft = nil
+            selectedVoucherId = nil
+            appState.reloadAll()
+            appState.showToast("Deleted voucher")
+        } catch {
+            appState.errorAlertMessage = error.localizedDescription
+        }
+    }
+}

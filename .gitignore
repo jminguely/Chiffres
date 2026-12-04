@@ -1,0 +1,16 @@
+.DS_Store
+.build/
+.swiftpm/
+DerivedData/
+dist/
+build/
+*.xcodeproj
+*.xcworkspace/xcuserdata/
+xcuserdata/
+data/
+*.chiffres/
+*.dmg
+*.zip
+.env
+.env.local
+

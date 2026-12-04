@@ -1,0 +1,128 @@
+import SwiftUI
+import ChiffresCore
+
+struct CatalogView: View {
+    @Environment(AppState.self) private var appState
+
+    @State private var selectedId: String?
+    @State private var draftItem: CatalogItem?
+
+    var body: some View {
+        ResizableSplitView(
+            initialLeadingWidth: 300,
+            minLeadingWidth: 260,
+            maxLeadingWidth: 390,
+            minTrailingWidth: 420
+        ) {
+            VStack(spacing: 0) {
+                HStack {
+                    Text("Catalog (\(appState.catalogItems.filter { !$0.archived }.count))")
+                        .font(.headline)
+                    Spacer()
+                    Button { addNew() } label: { Label("New", systemImage: "plus") }
+                        .buttonStyle(.borderedProminent).controlSize(.small)
+                }
+                .padding(14)
+                Divider()
+
+                List(appState.catalogItems.filter { !$0.archived }, selection: $selectedId) { item in
+                    HStack {
+                        VStack(alignment: .leading) {
+                            Text(item.title).fontWeight(.medium)
+                            if !item.notes.isEmpty {
+                                Text(item.notes).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                            }
+                        }
+                        Spacer()
+                        Text(SwissFormat.amount(item.unitPriceDecimal, currency: item.currencyCode))
+                            .font(.callout.monospacedDigit())
+                    }
+                    .padding(.vertical, 3)
+                    .tag(item.id)
+                }
+                .listStyle(.inset)
+            }
+        } trailing: {
+            if let item = draftItem {
+                VStack(alignment: .leading, spacing: 14) {
+                    HStack {
+                        Text(item.title.isEmpty ? "Catalog Item" : item.title).font(.title2.weight(.semibold))
+                        Spacer()
+                        Button("Delete", role: .destructive) { deleteSelected() }
+                        Button("Save") { saveSelected() }.buttonStyle(.borderedProminent)
+                    }
+
+                    Form {
+                        TextField("Title", text: binding(\.title))
+                        TextField("Default Quantity", text: binding(\.quantity))
+                        TextField("Unit (e.g. h, mois, empty)", text: binding(\.unit))
+                        TextField("Unit Price", text: binding(\.unitPrice))
+                        Picker("Currency", selection: binding(\.currencyCode)) {
+                            ForEach(appState.currencies) { c in Text(c.code).tag(c.code) }
+                        }
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text("Default Description / Notes").font(.caption).foregroundStyle(.secondary)
+                            TextEditor(text: binding(\.notes))
+                                .frame(height: 120)
+                                .border(Color.secondary.opacity(0.25))
+                        }
+                    }
+                    Spacer()
+                }
+                .padding(20)
+            } else {
+                ContentUnavailableView("Select a Catalog Item", systemImage: "shippingbox")
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+        }
+        .onAppear {
+            if selectedId == nil { selectedId = appState.catalogItems.first?.id }
+            syncDraft()
+        }
+        .onChange(of: selectedId) { _, _ in syncDraft() }
+    }
+
+    private func binding<T>(_ kp: WritableKeyPath<CatalogItem, T>) -> Binding<T> {
+        Binding(get: { draftItem![keyPath: kp] }, set: { draftItem?[keyPath: kp] = $0 })
+    }
+
+    private func syncDraft() {
+        draftItem = appState.catalogItems.first(where: { $0.id == selectedId })
+    }
+
+    private func addNew() {
+        guard let store = appState.store else { return }
+        let newItem = CatalogItem(title: "New Service", quantity: 1, unitPrice: 120)
+        do {
+            try store.saveCatalogItem(newItem, markLocallyModified: false)
+            appState.reloadAll()
+            selectedId = newItem.id
+            syncDraft()
+        } catch {
+            appState.errorAlertMessage = error.localizedDescription
+        }
+    }
+
+    private func saveSelected() {
+        guard let item = draftItem, let store = appState.store else { return }
+        do {
+            try store.saveCatalogItem(item)
+            appState.reloadAll()
+            appState.showToast("Saved catalog item")
+        } catch {
+            appState.errorAlertMessage = error.localizedDescription
+        }
+    }
+
+    private func deleteSelected() {
+        guard let id = draftItem?.id, let store = appState.store else { return }
+        do {
+            try store.deleteCatalogItem(id: id)
+            appState.reloadAll()
+            selectedId = appState.catalogItems.first?.id
+            syncDraft()
+        } catch {
+            appState.errorAlertMessage = error.localizedDescription
+        }
+    }
+}
