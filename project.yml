@@ -72,6 +72,7 @@ targets:
               - com.apple.package
             UTTypeTagSpecification:
               public.filename-extension:
+                - chiffres
 
   ChiffresIOS:
     type: application
@@ -174,4 +175,22 @@ targets:
               NSExtensionActivationSupportsImageWithMaxCount: 1
               NSExtensionActivationSupportsFileWithMaxCount: 1
 
-                - chiffres
+schemes:
+  Chiffres:
+    build:
+      targets:
+        Chiffres: all
+    run:
+      config: Debug
+    archive:
+      config: Release
+
+  ChiffresIOS:
+    build:
+      targets:
+        ChiffresIOS: all
+        ChiffresShareExtension: all
+    run:
+      config: Debug
+    archive:
+      config: Release
