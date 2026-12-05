@@ -5,17 +5,13 @@ import ChiffresPDF
 extension IOSAppState {
     func readAttachmentData(_ attachment: ExpenseAttachment) -> Data? {
         guard let packageURL else { return nil }
-        return try? IOSPackageCoordinator.withAccess(to: packageURL) { url in
-            IOSPackageCoordinator.readFileData(relativePath: attachment.relativePath, in: url)
-        }
+        return IOSPackageCoordinator.readFileData(relativePath: attachment.relativePath, in: packageURL)
     }
 
     func resolvedPDFData(for document: BillingDocument, preferFrozen: Bool = true) -> Data? {
         guard let packageURL else { return nil }
         if preferFrozen, document.isLocked, let rel = document.frozenPdfRelPath {
-            if let frozen = try? IOSPackageCoordinator.withAccess(to: packageURL, { url in
-                IOSPackageCoordinator.readFileData(relativePath: rel, in: url)
-            }) {
+            if let frozen = IOSPackageCoordinator.readFileData(relativePath: rel, in: packageURL) {
                 return frozen
             }
         }
@@ -28,12 +24,14 @@ extension IOSAppState {
             ?? layouts.first(where: { $0.documentKind == document.kind && $0.isDefault })?.config
             ?? LayoutConfig()
 
-        let logoData: Data? = try? IOSPackageCoordinator.withAccess(to: packageURL) { url in
-            IOSPackageCoordinator.readFileData(relativePath: layoutCfg.logoAssetRelPath ?? profile.logoAssetRelPath, in: url)
-        }
-        let sigData: Data? = try? IOSPackageCoordinator.withAccess(to: packageURL) { url in
-            IOSPackageCoordinator.readFileData(relativePath: layoutCfg.signatureAssetRelPath ?? profile.signatureAssetRelPath, in: url)
-        }
+        let logoData = IOSPackageCoordinator.readFileData(
+            relativePath: layoutCfg.logoAssetRelPath ?? profile.logoAssetRelPath,
+            in: packageURL
+        )
+        let sigData = IOSPackageCoordinator.readFileData(
+            relativePath: layoutCfg.signatureAssetRelPath ?? profile.signatureAssetRelPath,
+            in: packageURL
+        )
 
         let ctx = DocumentRenderContext(
             document: document, items: items, profile: profile,

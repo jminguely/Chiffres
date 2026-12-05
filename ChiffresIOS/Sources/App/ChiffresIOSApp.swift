@@ -19,6 +19,14 @@ struct ChiffresIOSApp: App {
                         appState.reload()
                     }
                 }
+                .task(id: appState.packageURL) {
+                    guard appState.isConnected else { return }
+                    while !Task.isCancelled {
+                        try? await Task.sleep(for: .seconds(30))
+                        guard !Task.isCancelled, scenePhase == .active, appState.isConnected else { continue }
+                        await appState.reloadAsync()
+                    }
+                }
         }
     }
 }

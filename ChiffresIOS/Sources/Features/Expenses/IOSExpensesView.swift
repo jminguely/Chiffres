@@ -33,12 +33,19 @@ struct IOSExpensesView: View {
         }
     }
 
+    private var yearAllCount: Int {
+        let cal = Calendar.current
+        return appState.expenses.filter {
+            $0.needsReview || cal.component(.year, from: $0.expenseDate) == appState.selectedYear
+        }.count
+    }
+
     var body: some View {
         NavigationStack {
             List {
                 Section {
                     Picker("Filter", selection: $filter) {
-                        Text("All (\(appState.selectedYear))").tag(ExpenseFilter.all)
+                        Text("\(String(appState.selectedYear)) (\(yearAllCount))").tag(ExpenseFilter.all)
                         Text("Needs Review (\(appState.needsReviewCount))").tag(ExpenseFilter.needsReview)
                     }
                     .pickerStyle(.segmented)
@@ -66,7 +73,7 @@ struct IOSExpensesView: View {
             }
             .searchable(text: $searchText, prompt: "Search supplier, category, notes")
             .navigationTitle("Expenses")
-            .refreshable { appState.reload() }
+            .refreshable { await appState.reloadAsync() }
             .toolbar {
                 ToolbarItemGroup(placement: .topBarTrailing) {
                     Button(action: onScanReceipt) { Image(systemName: "doc.viewfinder") }

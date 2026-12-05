@@ -5,6 +5,7 @@ struct IOSDashboardView: View {
     @Environment(IOSAppState.self) private var appState
     let onScanReceipt: () -> Void
     let onImportPDF: () -> Void
+    let onLogTime: () -> Void
     let onOpenNeedsReview: () -> Void
     let onOpenInvoices: () -> Void
 
@@ -14,20 +15,29 @@ struct IOSDashboardView: View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
-                    HStack(spacing: 12) {
+                    HStack(spacing: 10) {
                         Button(action: onScanReceipt) {
-                            Label("Scan Receipt", systemImage: "doc.viewfinder.fill")
+                            Label("Scan", systemImage: "doc.viewfinder.fill")
                                 .fontWeight(.semibold).frame(maxWidth: .infinity).padding(.vertical, 12)
                         }
                         .buttonStyle(.borderedProminent)
                         .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
 
-                        Button(action: onImportPDF) {
-                            Label("Import PDF", systemImage: "square.and.arrow.down")
+                        Button(action: onLogTime) {
+                            Label("Log Time", systemImage: "clock.badge.plus")
                                 .fontWeight(.semibold).frame(maxWidth: .infinity).padding(.vertical, 12)
                         }
                         .buttonStyle(.bordered)
                         .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                        .disabled(appState.clients.filter { !$0.archived }.isEmpty)
+
+                        Button(action: onImportPDF) {
+                            Image(systemName: "square.and.arrow.down")
+                                .fontWeight(.semibold).padding(.vertical, 12).padding(.horizontal, 4)
+                        }
+                        .buttonStyle(.bordered)
+                        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                        .accessibilityLabel("Import PDF")
                     }
 
                     if appState.needsReviewCount > 0 {
@@ -77,7 +87,7 @@ struct IOSDashboardView: View {
             }
             .background(Color(.systemGroupedBackground))
             .navigationTitle(appState.profile.displayName.isEmpty ? "Chiffres" : appState.profile.displayName)
-            .refreshable { appState.reload() }
+            .refreshable { await appState.reloadAsync() }
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
                     if !appState.pendingInboxEvents.isEmpty {

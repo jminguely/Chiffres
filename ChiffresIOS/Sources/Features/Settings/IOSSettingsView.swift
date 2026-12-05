@@ -10,14 +10,27 @@ struct IOSSettingsView: View {
             List {
                 Section("Connected Package") {
                     LabeledContent("Package", value: appState.packageURL?.lastPathComponent ?? "None")
-                    LabeledContent("Sync Mode", value: "Read-Only SQLite + inbox/")
+                    LabeledContent("iCloud Status", value: appState.iCloudStatusLabel)
                     LabeledContent("Queued for Mac", value: "\(appState.pendingInboxEvents.count) event(s)")
                     if let last = appState.lastRefreshedAt {
-                        LabeledContent("Last Refreshed", value: last.formatted(date: .omitted, time: .shortened))
+                        LabeledContent("Last Refreshed", value: last.formatted(date: .omitted, time: .standard))
+                    }
+                    if let dbMod = appState.databaseModifiedAt {
+                        LabeledContent("Database Updated", value: dbMod.formatted(date: .abbreviated, time: .standard))
+                    }
+                    if let path = appState.packageURL?.path {
+                        Text(path)
+                            .font(.caption2.monospaced())
+                            .foregroundStyle(.secondary)
+                            .textSelection(.enabled)
                     }
 
-                    Button { appState.reload() } label: {
-                        Label("Refresh Now", systemImage: "arrow.clockwise")
+                    Button {
+                        Task {
+                            await appState.reloadAsync()
+                        }
+                    } label: {
+                        Label("Refresh from iCloud", systemImage: "arrow.clockwise.icloud")
                     }
                     Button(action: onSwitchPackage) {
                         Label("Switch .chiffres Package...", systemImage: "folder")

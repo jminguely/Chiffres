@@ -38,49 +38,147 @@ enum IOSPackageCoordinator {
         try? FileManager.default.startDownloadingUbiquitousItem(at: url)
     }
 
-    /// Copies `chiffres.sqlite` via `NSFileCoordinator` into a local cache file and opens it read-only.
-    static func openReadOnlySnapshot(of packageURL: URL) throws -> (database: ChiffresDatabase, store: ChiffresStore) {
-        let sqliteURL = packageURL.appendingPathComponent("chiffres.sqlite")
-        requestDownloadIfNeeded(at: sqliteURL)
-
-        let cacheDir = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first!
+    private static var snapshotDirectoryURL: URL {
+        FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first!
             .appendingPathComponent("ChiffresSnapshot", isDirectory: true)
+    }
+
+    /// Coordinates a read on `packageURL`, `companion-snapshot.sqlite`, and `chiffres.sqlite`
+    /// so iOS FileProvider downloads the latest remote revision, then picks whichever SQLite file
+    /// has the newer modification date and captures it into a unique immutable local snapshot
+    /// alongside `inbox/*.json` in one consistent pass.
+    static func openReadOnlySnapshot(
+        of packageURL: URL,
+        filePresenter: NSFilePresenter? = nil
+    ) async throws -> (
+        database: ChiffresDatabase,
+        store: ChiffresStore,
+        snapshotURL: URL,
+        inboxEvents: [CompanionInboxEvent],
+        sqliteModifiedAt: Date?
+    ) {
+        let rawSnapURL = packageURL.appendingPathComponent("companion-snapshot.sqlite")
+        let rawSqliteURL = packageURL.appendingPathComponent("chiffres.sqlite")
+        requestDownloadIfNeeded(at: packageURL)
+        requestDownloadIfNeeded(at: rawSnapURL)
+        requestDownloadIfNeeded(at: rawSqliteURL)
+
+        let cacheDir = snapshotDirectoryURL
         if !FileManager.default.fileExists(atPath: cacheDir.path) {
             try FileManager.default.createDirectory(at: cacheDir, withIntermediateDirectories: true)
         }
-        let localSnapshotURL = cacheDir.appendingPathComponent("chiffres-readonly.sqlite")
+        let localSnapshotURL = cacheDir.appendingPathComponent("chiffres-ro-\(UUID().uuidString).sqlite")
 
-        let coordinator = NSFileCoordinator(filePresenter: nil)
-        var coordError: NSError?
-        var copyError: Error?
-        coordinator.coordinate(readingItemAt: sqliteURL, options: .withoutChanges, error: &coordError) { readURL in
-            do {
-                guard FileManager.default.fileExists(atPath: readURL.path) else {
-                    throw NSError(domain: "ChiffresIOS", code: 404, userInfo: [
-                        NSLocalizedDescriptionKey: "chiffres.sqlite not found in \(packageURL.lastPathComponent). Wait for iCloud Drive download and pull to refresh."
-                    ])
+        let pkgIntent = NSFileAccessIntent.readingIntent(with: packageURL, options: [])
+        let snapIntent = NSFileAccessIntent.readingIntent(with: rawSnapURL, options: [])
+        let dbIntent = NSFileAccessIntent.readingIntent(with: rawSqliteURL, options: [])
+        let coordinator = NSFileCoordinator(filePresenter: filePresenter)
+        let queue = OperationQueue()
+        queue.maxConcurrentOperationCount = 1
+
+        let result: (events: [CompanionInboxEvent], modifiedAt: Date?) = try await withCheckedThrowingContinuation { continuation in
+            coordinator.coordinate(with: [pkgIntent, snapIntent, dbIntent], queue: queue) { err in
+                if let err {
+                    continuation.resume(throwing: err)
+                    return
                 }
-                try Data(contentsOf: readURL).write(to: localSnapshotURL, options: .atomic)
-            } catch {
-                copyError = error
+                do {
+                    let fm = FileManager.default
+                    let coordinatedRoot = pkgIntent.url
+                    let snapURL = snapIntent.url
+                    let sqliteURL = dbIntent.url
+                    requestDownloadIfNeeded(at: snapURL)
+                    requestDownloadIfNeeded(at: sqliteURL)
+
+                    let hasSnap = fm.fileExists(atPath: snapURL.path)
+                    let hasPrimary = fm.fileExists(atPath: sqliteURL.path)
+                    guard hasSnap || hasPrimary else {
+                        throw NSError(domain: "ChiffresIOS", code: 404, userInfo: [
+                            NSLocalizedDescriptionKey: "chiffres.sqlite not found in \(packageURL.lastPathComponent). Wait for iCloud Drive download and pull to refresh."
+                        ])
+                    }
+
+                    let snapMod = hasSnap ? (try? snapURL.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate : nil
+                    let primaryMod = hasPrimary ? (try? sqliteURL.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate : nil
+
+                    let chosenURL: URL
+                    let chosenMod: Date?
+                    if hasSnap && (!hasPrimary || (snapMod ?? .distantPast) >= (primaryMod ?? .distantPast)) {
+                        chosenURL = snapURL
+                        chosenMod = snapMod
+                    } else {
+                        chosenURL = sqliteURL
+                        chosenMod = primaryMod
+                    }
+
+                    let dbBytes = try Data(contentsOf: chosenURL, options: .uncached)
+                    try dbBytes.write(to: localSnapshotURL, options: .atomic)
+                    let events = CompanionInbox.readAllEvents(inCoordinatedPackageRoot: coordinatedRoot)
+                    continuation.resume(returning: (events, chosenMod))
+                } catch {
+                    continuation.resume(throwing: error)
+                }
             }
         }
-        if let coordError { throw coordError }
-        if let copyError { throw copyError }
 
-        let db = try ChiffresDatabase(path: localSnapshotURL.path, readOnly: true)
-        return (db, ChiffresStore(database: db))
+        let db = try ChiffresDatabase(path: localSnapshotURL.path, readOnly: true, immutable: true)
+        return (db, ChiffresStore(database: db), localSnapshotURL, result.events, result.modifiedAt)
+    }
+
+    /// Removes previous snapshot files in `Caches/ChiffresSnapshot` except the currently active one.
+    static func cleanupStaleSnapshots(keeping activeSnapshotURL: URL?) {
+        let fm = FileManager.default
+        let cacheDir = snapshotDirectoryURL
+        guard let files = try? fm.contentsOfDirectory(at: cacheDir, includingPropertiesForKeys: nil) else { return }
+        let keepName = activeSnapshotURL?.lastPathComponent
+        for url in files {
+            let name = url.lastPathComponent
+            if let keepName, name == keepName { continue }
+            try? fm.removeItem(at: url)
+        }
+    }
+
+    static func iCloudStatusSummary(for packageURL: URL) -> String {
+        let keys: Set<URLResourceKey> = [
+            .isUbiquitousItemKey,
+            .ubiquitousItemIsUploadedKey,
+            .ubiquitousItemIsUploadingKey,
+            .ubiquitousItemUploadingErrorKey
+        ]
+        guard let vals = try? packageURL.resourceValues(forKeys: keys) else {
+            return "Unknown"
+        }
+        if vals.isUbiquitousItem != true {
+            // FileProvider URLs on iOS often reside in "File Provider Storage" / "Mobile Documents"
+            let path = packageURL.path
+            if path.contains("Mobile Documents") || path.contains("CloudDocs") || path.contains("File Provider Storage") {
+                if vals.ubiquitousItemIsUploading == true { return "Uploading to iCloud…" }
+                return "iCloud Drive"
+            }
+            return "Local on Device (not iCloud)"
+        }
+        if let err = vals.ubiquitousItemUploadingError {
+            return "Upload Error: \(err.localizedDescription)"
+        }
+        if vals.ubiquitousItemIsUploading == true {
+            return "Uploading to iCloud…"
+        }
+        if vals.ubiquitousItemIsUploaded == true {
+            return "iCloud Synced ✓"
+        }
+        return "Pending iCloud Sync…"
     }
 
     static func readFileData(relativePath: String?, in packageURL: URL) -> Data? {
         guard let relativePath, !relativePath.isEmpty else { return nil }
-        let fileURL = packageURL.appendingPathComponent(relativePath)
-        requestDownloadIfNeeded(at: fileURL)
+        requestDownloadIfNeeded(at: packageURL)
         let coordinator = NSFileCoordinator(filePresenter: nil)
         var coordError: NSError?
         var data: Data?
-        coordinator.coordinate(readingItemAt: fileURL, options: .withoutChanges, error: &coordError) { readURL in
-            data = try? Data(contentsOf: readURL)
+        coordinator.coordinate(readingItemAt: packageURL, options: [], error: &coordError) { coordinatedRoot in
+            let fileURL = coordinatedRoot.appendingPathComponent(relativePath)
+            requestDownloadIfNeeded(at: fileURL)
+            data = try? Data(contentsOf: fileURL)
         }
         return data
     }

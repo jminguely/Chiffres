@@ -102,6 +102,14 @@ final class AppState {
     /// In-app updater (Sparkle): daily check, silent download, install on quit.
     let updates = UpdateController()
 
+    /// Periodic live watcher task that polls `<package>/inbox/` for incoming iCloud Drive companion events.
+    private var inboxWatchTask: Task<Void, Never>?
+    /// Active `NSFilePresenter` so iCloud Drive prioritizes syncing this package and pushes live updates.
+    private var packageFilePresenter: PackageFilePresenter?
+    /// Debounced background task that notifies FileProvider after local SQLite writes.
+    private var syncNotifyTask: Task<Void, Never>?
+    private var isIngestingInbox: Bool = false
+
     init() {
         updates.beforeInstall = { [weak self] in
             // Snapshot the database and release the package lock before the app is replaced.
@@ -127,6 +135,10 @@ final class AppState {
     }
 
     func openPackage(at url: URL) {
+        packageFilePresenter?.stop()
+        packageFilePresenter = nil
+        syncNotifyTask?.cancel()
+        syncNotifyTask = nil
         package?.releaseLock()
         do {
             let pkg = try ChiffresPackage(rootURL: url, createIfNeeded: true)
@@ -135,12 +147,28 @@ final class AppState {
             self.packageURL = url
             UserDefaults.standard.set(url.path, forKey: Self.lastPackagePathKey)
 
+            let presenter = PackageFilePresenter(packageURL: url) { [weak self] in
+                Task { @MainActor [weak self] in
+                    self?.ingestCompanionInbox(silentIfEmpty: true)
+                }
+            }
+            presenter.start()
+            self.packageFilePresenter = presenter
+
+            pkg.database.observeCommits { [weak self] in
+                Task { @MainActor [weak self] in
+                    self?.schedulePackageSyncNotification()
+                }
+            }
+
             if let warn = pkg.foreignLockWarning {
                 self.foreignLockMessage = "This package appears to be open on '\(warn.hostName)' (since \(SwissFormat.date(warn.openedAt))). Avoid editing simultaneously across synced Macs."
                 self.showForeignLockAlert = true
             }
-            ingestCompanionInbox(silentIfEmpty: true)
             reloadAll()
+            ingestCompanionInbox(silentIfEmpty: true)
+            startInboxWatcher()
+            schedulePackageSyncNotification()
 
             if profile.stripeAutoSyncOnLaunch && hasConfiguredStripeKey {
                 Task { await syncStripeVouchers(fullBackfill: false, silentIfEmpty: true) }
@@ -173,7 +201,40 @@ final class AppState {
     }
 
     func shutdown() {
+        inboxWatchTask?.cancel()
+        inboxWatchTask = nil
+        syncNotifyTask?.cancel()
+        syncNotifyTask = nil
+        if let pkg = package {
+            CompanionInbox.publishCompanionSnapshot(from: pkg, filePresenter: packageFilePresenter)
+        }
+        packageFilePresenter?.stop()
+        packageFilePresenter = nil
         package?.releaseLock()
+    }
+
+    private func schedulePackageSyncNotification() {
+        guard let pkg = package else { return }
+        let presenter = packageFilePresenter
+        syncNotifyTask?.cancel()
+        syncNotifyTask = Task {
+            try? await Task.sleep(for: .milliseconds(800))
+            guard !Task.isCancelled else { return }
+            await Task.detached(priority: .utility) {
+                CompanionInbox.publishCompanionSnapshot(from: pkg, filePresenter: presenter)
+            }.value
+        }
+    }
+
+    private func startInboxWatcher() {
+        inboxWatchTask?.cancel()
+        inboxWatchTask = Task { @MainActor [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(10))
+                guard !Task.isCancelled, let self else { break }
+                self.ingestCompanionInbox(silentIfEmpty: true)
+            }
+        }
     }
 
     // MARK: - Reload
@@ -262,19 +323,26 @@ final class AppState {
 
     /// Ingests any append-only companion events sitting in `<package>/inbox/` into `chiffres.sqlite`.
     func ingestCompanionInbox(silentIfEmpty: Bool = true) {
-        guard let pkg = package, let store else { return }
-        do {
-            let report = try CompanionInbox.ingestPendingEvents(from: pkg, store: store)
-            if report.hasChanges {
-                reloadAll()
-                let noun = report.appliedCount == 1 ? "item" : "items"
-                showToast("Imported \(report.appliedCount) \(noun) from companion")
-            } else if !silentIfEmpty {
-                showToast("Companion inbox is up to date")
-            }
-        } catch {
-            if !silentIfEmpty {
-                errorAlertMessage = "Companion inbox sync failed: \(error.localizedDescription)"
+        guard let pkg = package, let store, !isIngestingInbox else { return }
+        isIngestingInbox = true
+        let presenter = packageFilePresenter
+        Task {
+            defer { self.isIngestingInbox = false }
+            do {
+                let report = try await Task.detached(priority: .userInitiated) {
+                    try CompanionInbox.ingestPendingEvents(from: pkg, store: store, filePresenter: presenter)
+                }.value
+                if report.hasChanges {
+                    self.reloadAll()
+                    let noun = report.appliedCount == 1 ? "item" : "items"
+                    self.showToast("Imported \(report.appliedCount) \(noun) from companion")
+                } else if !silentIfEmpty {
+                    self.showToast("Companion inbox is up to date")
+                }
+            } catch {
+                if !silentIfEmpty {
+                    self.errorAlertMessage = "Companion inbox sync failed: \(error.localizedDescription)"
+                }
             }
         }
     }

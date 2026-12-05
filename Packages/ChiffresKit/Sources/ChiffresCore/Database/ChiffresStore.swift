@@ -1430,9 +1430,45 @@ public final class ChiffresStore: Sendable {
     }
 
     public func deleteExpense(id: String) throws {
+        let attachments = (try? fetchExpenseAttachments(expenseId: id)) ?? []
         try database.dbQueue.write { db in
             _ = try Expense.deleteOne(db, key: id)
         }
+        if let pkg = package, !pkg.isReadOnly {
+            try? CompanionInbox.mutatePackage(at: pkg.rootURL) { coordinatedRoot in
+                let fm = FileManager.default
+                // Remove attached receipt files
+                for att in attachments {
+                    let fileURL = coordinatedRoot.appendingPathComponent(att.relativePath)
+                    if fm.fileExists(atPath: fileURL.path) {
+                        try? fm.removeItem(at: fileURL)
+                    }
+                }
+                // Also remove any retained inbox JSON events referencing this deleted expense.
+                // MUST use listEventFileURLsUncoordinated here — we are already inside mutatePackage's NSFileCoordinator write claim.
+                let inboxDir = coordinatedRoot.appendingPathComponent("inbox", isDirectory: true)
+                for url in CompanionInbox.listEventFileURLsUncoordinated(in: inboxDir) {
+                    if let data = try? Data(contentsOf: url),
+                       let ev = try? CompanionInbox.decoder.decode(CompanionInboxEvent.self, from: data) {
+                        switch ev.payload {
+                        case .upsertExpense(let exp, _) where exp.id == id:
+                            try? fm.removeItem(at: url)
+                        case .deleteExpense(let expId) where expId == id:
+                            try? fm.removeItem(at: url)
+                        default:
+                            break
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// Notifies iCloud Drive (`FileProvider`) that `chiffres.sqlite` inside the `.chiffres` bundle changed on macOS,
+    /// so connected iOS/iPadOS devices receive desktop edits & deletions promptly.
+    public func notifyPackageChanged() {
+        guard let pkg = package, !pkg.isReadOnly else { return }
+        CompanionInbox.notifyPackageModified(at: pkg.rootURL)
     }
 
     // MARK: - Expense Attachments

@@ -7,6 +7,7 @@ public extension CompanionInbox {
         payments: [Payment],
         expenses: [Expense],
         attachments: [ExpenseAttachment],
+        timeEntries: [TimeEntry] = [],
         appliedEventIds: Set<String>,
         inboxEvents: [CompanionInboxEvent]
     ) -> CompanionMergedState {
@@ -17,6 +18,7 @@ public extension CompanionInbox {
                 payments: payments,
                 expenses: expenses,
                 expenseAttachments: attachments,
+                timeEntries: timeEntries,
                 pendingEvents: []
             )
         }
@@ -25,6 +27,7 @@ public extension CompanionInbox {
         var paymentsList = payments
         var expensesById = Dictionary(uniqueKeysWithValues: expenses.map { ($0.id, $0) })
         var attachmentsById = Dictionary(uniqueKeysWithValues: attachments.map { ($0.id, $0) })
+        var timeEntriesById = Dictionary(uniqueKeysWithValues: timeEntries.map { ($0.id, $0) })
 
         for event in pending {
             switch event.payload {
@@ -78,6 +81,14 @@ public extension CompanionInbox {
                 if let frozenRelPath { doc.frozenPdfRelPath = frozenRelPath }
                 doc.updatedAt = max(doc.updatedAt, event.createdAt)
                 docsById[documentId] = doc
+
+            case .upsertTimeEntry(let entry):
+                if let existing = timeEntriesById[entry.id], existing.isBilled { continue }
+                timeEntriesById[entry.id] = entry
+
+            case .deleteTimeEntry(let entryId):
+                if let existing = timeEntriesById[entryId], existing.isBilled { continue }
+                timeEntriesById.removeValue(forKey: entryId)
             }
         }
 
@@ -86,6 +97,7 @@ public extension CompanionInbox {
             payments: paymentsList,
             expenses: expensesById.values.sorted { $0.expenseDate != $1.expenseDate ? $0.expenseDate > $1.expenseDate : $0.createdAt > $1.createdAt },
             expenseAttachments: attachmentsById.values.sorted { $0.createdAt < $1.createdAt },
+            timeEntries: timeEntriesById.values.sorted { $0.workDate != $1.workDate ? $0.workDate > $1.workDate : $0.createdAt > $1.createdAt },
             pendingEvents: pending
         )
     }

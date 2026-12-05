@@ -14,9 +14,21 @@ public enum ReceiptPDFBuilder {
         guard let ctx = CGContext(consumer: consumer, mediaBox: &defaultBox, nil) else { return Data() }
 
         for img in images {
-            let resized = downscaleIfNeeded(img, maxDimension: maxDimension)
-            let compressed = resized.jpegData(compressionQuality: jpegQuality).flatMap { UIImage(data: $0) } ?? resized
-            guard let cg = compressed.cgImage else { continue }
+            let normalized = normalizedAndDownscaled(img, maxDimension: maxDimension)
+            let cgImage: CGImage?
+            if let jpegData = normalized.jpegData(compressionQuality: jpegQuality),
+               let provider = CGDataProvider(data: jpegData as CFData),
+               let jpegCG = CGImage(
+                   jpegDataProviderSource: provider,
+                   decode: nil,
+                   shouldInterpolate: true,
+                   intent: .defaultIntent
+               ) {
+                cgImage = jpegCG
+            } else {
+                cgImage = normalized.cgImage
+            }
+            guard let cg = cgImage else { continue }
 
             let pageW: CGFloat = 595.28
             let aspect = CGFloat(cg.height) / max(CGFloat(cg.width), 1)
@@ -72,13 +84,23 @@ public enum ReceiptPDFBuilder {
         )
     }
 
-    private static func downscaleIfNeeded(_ image: UIImage, maxDimension: CGFloat) -> UIImage {
+    private static func normalizedAndDownscaled(_ image: UIImage, maxDimension: CGFloat) -> UIImage {
         let longest = max(image.size.width, image.size.height)
-        guard longest > maxDimension else { return image }
-        let scale = maxDimension / longest
-        let newSize = CGSize(width: floor(image.size.width * scale), height: floor(image.size.height * scale))
-        let fmt = UIGraphicsImageRendererFormat(); fmt.scale = 1
+        let needsScale = longest > maxDimension
+        let needsOrientationFix = image.imageOrientation != .up
+        guard needsScale || needsOrientationFix else { return image }
+
+        let scale = needsScale ? (maxDimension / longest) : 1.0
+        let newSize = CGSize(
+            width: max(1, floor(image.size.width * scale)),
+            height: max(1, floor(image.size.height * scale))
+        )
+        let fmt = UIGraphicsImageRendererFormat()
+        fmt.scale = 1
+        fmt.opaque = true
         return UIGraphicsImageRenderer(size: newSize, format: fmt).image { _ in
+            UIColor.white.setFill()
+            UIRectFill(CGRect(origin: .zero, size: newSize))
             image.draw(in: CGRect(origin: .zero, size: newSize))
         }
     }

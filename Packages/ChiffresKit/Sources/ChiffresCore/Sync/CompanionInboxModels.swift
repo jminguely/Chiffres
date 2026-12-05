@@ -27,6 +27,8 @@ public struct CompanionInboxEvent: Codable, Hashable, Sendable, Identifiable {
             sentDate: Date,
             frozenPdfRelPath: String?
         )
+        case upsertTimeEntry(entry: TimeEntry)
+        case deleteTimeEntry(entryId: String)
 
         public var kindName: String {
             switch self {
@@ -34,6 +36,8 @@ public struct CompanionInboxEvent: Codable, Hashable, Sendable, Identifiable {
             case .deleteExpense: return "delete_expense"
             case .logPayment: return "log_payment"
             case .markDocumentSent: return "mark_document_sent"
+            case .upsertTimeEntry: return "upsert_time_entry"
+            case .deleteTimeEntry: return "delete_time_entry"
             }
         }
     }
@@ -60,6 +64,25 @@ public struct CompanionInboxIngestionReport: Sendable, Hashable {
     public let appliedExpensesCount: Int
     public let appliedPaymentsCount: Int
     public let appliedSentDocsCount: Int
+    public let appliedTimeEntriesCount: Int
+
+    public init(
+        appliedCount: Int,
+        skippedAlreadyAppliedCount: Int,
+        failedCount: Int,
+        appliedExpensesCount: Int,
+        appliedPaymentsCount: Int,
+        appliedSentDocsCount: Int,
+        appliedTimeEntriesCount: Int = 0
+    ) {
+        self.appliedCount = appliedCount
+        self.skippedAlreadyAppliedCount = skippedAlreadyAppliedCount
+        self.failedCount = failedCount
+        self.appliedExpensesCount = appliedExpensesCount
+        self.appliedPaymentsCount = appliedPaymentsCount
+        self.appliedSentDocsCount = appliedSentDocsCount
+        self.appliedTimeEntriesCount = appliedTimeEntriesCount
+    }
 
     public var hasChanges: Bool { appliedCount > 0 }
 
@@ -69,7 +92,8 @@ public struct CompanionInboxIngestionReport: Sendable, Hashable {
         failedCount: 0,
         appliedExpensesCount: 0,
         appliedPaymentsCount: 0,
-        appliedSentDocsCount: 0
+        appliedSentDocsCount: 0,
+        appliedTimeEntriesCount: 0
     )
 }
 
@@ -80,6 +104,7 @@ public struct CompanionMergedState: Sendable {
     public var payments: [Payment]
     public var expenses: [Expense]
     public var expenseAttachments: [ExpenseAttachment]
+    public var timeEntries: [TimeEntry]
     public var pendingEvents: [CompanionInboxEvent]
 
     public init(
@@ -87,12 +112,14 @@ public struct CompanionMergedState: Sendable {
         payments: [Payment],
         expenses: [Expense],
         expenseAttachments: [ExpenseAttachment],
+        timeEntries: [TimeEntry] = [],
         pendingEvents: [CompanionInboxEvent]
     ) {
         self.documents = documents
         self.payments = payments
         self.expenses = expenses
         self.expenseAttachments = expenseAttachments
+        self.timeEntries = timeEntries
         self.pendingEvents = pendingEvents
     }
 }

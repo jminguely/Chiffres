@@ -5,7 +5,7 @@ public final class ChiffresDatabase: Sendable {
     public let dbQueue: DatabaseQueue
     public let isReadOnly: Bool
 
-    public init(path: String, readOnly: Bool = false) throws {
+    public init(path: String, readOnly: Bool = false, immutable: Bool = false) throws {
         self.isReadOnly = readOnly
         var config = Configuration()
         config.readonly = readOnly
@@ -19,11 +19,17 @@ public final class ChiffresDatabase: Sendable {
             }
         } else {
             config.prepareDatabase { db in
-                // Use immutable/query-only read behavior without modifying the underlying file on iCloud Drive
                 try db.execute(sql: "PRAGMA query_only = ON")
             }
         }
-        self.dbQueue = try DatabaseQueue(path: path, configuration: config)
+        let connectionPath: String
+        if readOnly && immutable && path != ":memory:" {
+            let fileURL = URL(fileURLWithPath: path)
+            connectionPath = "\(fileURL.absoluteString)?immutable=1"
+        } else {
+            connectionPath = path
+        }
+        self.dbQueue = try DatabaseQueue(path: connectionPath, configuration: config)
         if !readOnly {
             try Self.migrator.migrate(dbQueue)
             try seedDefaultsIfNeeded()
@@ -73,6 +79,14 @@ public final class ChiffresDatabase: Sendable {
     public func backup(to destinationURL: URL) throws {
         let destQueue = try DatabaseQueue(path: destinationURL.path)
         try dbQueue.backup(to: destQueue)
+    }
+
+    /// Registers a callback invoked after every committed write transaction on this database.
+    /// Used by macOS to notify iCloud Drive (`NSFileCoordinator`) after any local edit.
+    public func observeCommits(_ handler: @escaping @Sendable () -> Void) {
+        guard !isReadOnly else { return }
+        let observer = CommitTransactionObserver(onCommit: handler)
+        dbQueue.add(transactionObserver: observer, extent: .databaseLifetime)
     }
 
     // MARK: - Migrations
@@ -566,4 +580,17 @@ public final class ChiffresDatabase: Sendable {
 
         return migrator
     }
+}
+
+private final class CommitTransactionObserver: TransactionObserver, @unchecked Sendable {
+    private let onCommit: @Sendable () -> Void
+
+    init(onCommit: @escaping @Sendable () -> Void) {
+        self.onCommit = onCommit
+    }
+
+    func observes(eventsOfKind eventKind: DatabaseEventKind) -> Bool { true }
+    func databaseDidChange(with event: DatabaseEvent) {}
+    func databaseDidCommit(_ db: Database) { onCommit() }
+    func databaseDidRollback(_ db: Database) {}
 }

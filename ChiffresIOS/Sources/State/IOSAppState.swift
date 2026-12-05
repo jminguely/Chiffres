@@ -10,9 +10,16 @@ typealias BillingDocument = ChiffresCore.Document
 @Observable
 final class IOSAppState {
     var packageURL: URL?
+    var hasActiveSecurityScope: Bool = false
+    var iCloudStatusLabel: String = "—"
     var store: ChiffresStore?
+    var activeSnapshotURL: URL?
+    var packageFilePresenter: PackageFilePresenter?
+    var activeReloadTask: Task<Void, Never>?
+    var pendingReload: Bool = false
     var isLoading: Bool = false
     var lastRefreshedAt: Date?
+    var databaseModifiedAt: Date?
 
     var selectedYear: Int = Calendar.current.component(.year, from: Date())
     var availableYears: [Int] = [Calendar.current.component(.year, from: Date())]
@@ -28,6 +35,7 @@ final class IOSAppState {
     var expenseCategories: [ExpenseCategory] = []
     var expenses: [Expense] = []
     var expenseAttachments: [ExpenseAttachment] = []
+    var timeEntries: [TimeEntry] = []
     var pendingInboxEvents: [CompanionInboxEvent] = []
 
     // UI feedback
@@ -36,7 +44,7 @@ final class IOSAppState {
 
     init() {
         if let saved = IOSPackageCoordinator.resolveSavedPackageURL() {
-            self.packageURL = saved
+            activatePackageSession(saved)
             reload()
         }
     }
@@ -45,6 +53,18 @@ final class IOSAppState {
 
     var needsReviewCount: Int {
         expenses.filter(\.needsReview).count
+    }
+
+    var unbilledTimeEntries: [TimeEntry] {
+        timeEntries.filter { !$0.isBilled }
+    }
+
+    var unbilledTimeSeconds: Int {
+        unbilledTimeEntries.reduce(0) { $0 + $1.durationSeconds }
+    }
+
+    var unbilledTimeEstimatedCHF: Decimal {
+        unbilledTimeEntries.reduce(Decimal.zero) { $0 + $1.estimatedAmount }.rounded(scale: 2)
     }
 
     var openInvoicesCount: Int {
@@ -101,6 +121,25 @@ final class IOSAppState {
 
     func attachments(for expenseId: String) -> [ExpenseAttachment] {
         expenseAttachments.filter { $0.expenseId == expenseId }
+    }
+
+    func activeProjects(for clientId: String?) -> [Project] {
+        guard let clientId else { return [] }
+        return projects.filter { $0.clientId == clientId && !$0.archived }
+    }
+
+    func defaultHourlyRate(clientId: String?, projectId: String?) -> Decimal {
+        if let projectId,
+           let proj = projects.first(where: { $0.id == projectId }),
+           let rate = proj.defaultHourlyRateDecimal, rate > 0 {
+            return rate
+        }
+        if let clientId,
+           let cli = clients.first(where: { $0.id == clientId }),
+           let rate = cli.defaultHourlyRateDecimal, rate > 0 {
+            return rate
+        }
+        return profile.defaultHourlyRateDecimal > 0 ? profile.defaultHourlyRateDecimal : 120
     }
 
     func showToast(_ msg: String) {

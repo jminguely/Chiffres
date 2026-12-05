@@ -33,9 +33,13 @@ struct AccountingAndGrandLivreView: View {
     }
 
     private var yearExpenses: [Expense] {
+        if showNeedsReviewOnly {
+            return allNeedsReviewExpenses
+        }
         let cal = Calendar.current
-        let base = appState.expenses.filter { cal.component(.year, from: $0.expenseDate) == appState.selectedYear }
-        return showNeedsReviewOnly ? base.filter(\.needsReview) : base
+        return appState.expenses.filter {
+            $0.needsReview || cal.component(.year, from: $0.expenseDate) == appState.selectedYear
+        }
     }
 
     private var allNeedsReviewExpenses: [Expense] {

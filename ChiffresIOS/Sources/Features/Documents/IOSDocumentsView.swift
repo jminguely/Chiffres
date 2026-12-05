@@ -103,7 +103,7 @@ struct IOSDocumentsView: View {
             }
             .searchable(text: $searchText, prompt: "Search client, project, number")
             .navigationTitle(selectedKind == .invoice ? "Invoices" : "Estimates")
-            .refreshable { appState.reload() }
+            .refreshable { await appState.reloadAsync() }
         } detail: {
             if let docId = selectedDocId {
                 IOSDocumentDetailView(documentId: docId)

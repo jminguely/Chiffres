@@ -3,6 +3,7 @@ import UIKit
 
 enum CompanionTab: Hashable {
     case dashboard
+    case timeLog
     case expenses
     case documents
     case settings
@@ -20,6 +21,7 @@ struct IOSRootView: View {
     @State private var showPackagePicker: Bool = false
     @State private var showQuickScanner: Bool = false
     @State private var showQuickFileImporter: Bool = false
+    @State private var showQuickTimeLog: Bool = false
     @State private var pendingDraftCapture: CapturedReceiptPayload?
 
     var body: some View {
@@ -30,9 +32,14 @@ struct IOSRootView: View {
                         IOSDashboardView(
                             onScanReceipt: { startCameraScan() },
                             onImportPDF: { showQuickFileImporter = true },
+                            onLogTime: { showQuickTimeLog = true },
                             onOpenNeedsReview: { selectedTab = .expenses },
                             onOpenInvoices: { selectedTab = .documents }
                         )
+                    }
+
+                    Tab("Time", systemImage: "clock", value: CompanionTab.timeLog) {
+                        IOSTimeLogView()
                     }
 
                     Tab("Expenses", systemImage: "receipt", value: CompanionTab.expenses) {
@@ -84,11 +91,16 @@ struct IOSRootView: View {
                 onScan: { images in
                     showQuickScanner = false
                     guard !images.isEmpty else { return }
-                    let pdfData = ReceiptPDFBuilder.pdfData(from: images)
-                    pendingDraftCapture = CapturedReceiptPayload(
-                        pdfData: pdfData,
-                        originalFilename: "Scan_\(Date.now.formatted(.iso8601.year().month().day())).pdf"
-                    )
+                    let filename = "Scan_\(Date.now.formatted(.iso8601.year().month().day())).pdf"
+                    Task {
+                        let pdfData = await Task.detached(priority: .userInitiated) {
+                            ReceiptPDFBuilder.pdfData(from: images)
+                        }.value
+                        pendingDraftCapture = CapturedReceiptPayload(
+                            pdfData: pdfData,
+                            originalFilename: filename
+                        )
+                    }
                 },
                 onCancel: { showQuickScanner = false }
             )
@@ -97,6 +109,9 @@ struct IOSRootView: View {
         .fileImporter(isPresented: $showQuickFileImporter, allowedContentTypes: [.pdf, .image]) { handleImportedFile($0) }
         .sheet(item: $pendingDraftCapture) { payload in
             IOSExpenseFormSheet(capturedPayload: payload).environment(appState)
+        }
+        .sheet(isPresented: $showQuickTimeLog) {
+            IOSTimeEntryFormSheet().environment(appState)
         }
         .alert("Error", isPresented: Binding(
             get: { appState.errorMessage != nil },
@@ -114,22 +129,30 @@ struct IOSRootView: View {
     }
 
     private func handleImportedFile(_ result: Result<URL, Error>) {
-        guard case .success(let url) = result else { return }
-        let accessed = url.startAccessingSecurityScopedResource()
-        defer { if accessed { url.stopAccessingSecurityScopedResource() } }
-        guard let rawData = try? Data(contentsOf: url) else { return }
+        switch result {
+        case .failure(let error):
+            appState.errorMessage = "Could not import file: \(error.localizedDescription)"
+        case .success(let url):
+            let accessed = url.startAccessingSecurityScopedResource()
+            defer { if accessed { url.stopAccessingSecurityScopedResource() } }
+            guard let rawData = try? Data(contentsOf: url) else {
+                appState.errorMessage = "Could not read \(url.lastPathComponent)."
+                return
+            }
 
-        let pdfData: Data
-        let filename: String
-        if url.pathExtension.lowercased() == "pdf" {
-            pdfData = rawData
-            filename = url.lastPathComponent
-        } else if let img = UIImage(data: rawData) {
-            pdfData = ReceiptPDFBuilder.pdfData(from: [img])
-            filename = "\(url.deletingPathExtension().lastPathComponent).pdf"
-        } else {
-            return
+            if url.pathExtension.lowercased() == "pdf" {
+                pendingDraftCapture = CapturedReceiptPayload(pdfData: rawData, originalFilename: url.lastPathComponent)
+            } else if let img = UIImage(data: rawData) {
+                let filename = "\(url.deletingPathExtension().lastPathComponent).pdf"
+                Task {
+                    let pdfData = await Task.detached(priority: .userInitiated) {
+                        ReceiptPDFBuilder.pdfData(from: [img])
+                    }.value
+                    pendingDraftCapture = CapturedReceiptPayload(pdfData: pdfData, originalFilename: filename)
+                }
+            } else {
+                appState.errorMessage = "Unsupported file format. Please choose a PDF or image."
+            }
         }
-        pendingDraftCapture = CapturedReceiptPayload(pdfData: pdfData, originalFilename: filename)
     }
 }

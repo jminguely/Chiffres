@@ -8,6 +8,8 @@ import UniformTypeIdentifiers
 struct IOSPDFViewer: UIViewRepresentable {
     let data: Data?
 
+    func makeCoordinator() -> Coordinator { Coordinator() }
+
     func makeUIView(context: Context) -> PDFView {
         let view = PDFView()
         view.autoScales = true
@@ -18,11 +20,17 @@ struct IOSPDFViewer: UIViewRepresentable {
     }
 
     func updateUIView(_ uiView: PDFView, context: Context) {
+        guard context.coordinator.lastLoadedData != data else { return }
+        context.coordinator.lastLoadedData = data
         guard let data else {
             uiView.document = nil
             return
         }
         uiView.document = PDFDocument(data: data)
+    }
+
+    final class Coordinator {
+        var lastLoadedData: Data?
     }
 }
 
@@ -84,7 +92,7 @@ struct PackagePickerView: UIViewControllerRepresentable {
         if let pkgType = UTType("ch.minguely.chiffres.package") {
             types.insert(pkgType, at: 0)
         }
-        let picker = UIDocumentPickerViewController(forOpeningContentTypes: types)
+        let picker = UIDocumentPickerViewController(forOpeningContentTypes: types, asCopy: false)
         picker.allowsMultipleSelection = false
         picker.delegate = context.coordinator
         return picker

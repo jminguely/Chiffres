@@ -16,6 +16,7 @@ struct ShareExtensionView: View {
     @State private var date: Date = Date()
     @State private var notes: String = ""
     @State private var originalCurrency: String = "CHF"
+    @State private var suggestedCategoryId: String?
     @State private var fromSwissQR: Bool = false
     @State private var errorText: String?
 
@@ -113,6 +114,7 @@ private extension ShareExtensionView {
             ReceiptPDFBuilder.analyzePDF(data: pdfData, categories: ExpenseCategory.defaultCategories())
         }.value
         self.fromSwissQR = suggestion.fromSwissQR
+        self.suggestedCategoryId = suggestion.suggestedCategoryId
         if let sup = suggestion.supplierLabel { self.label = sup }
         if let dt = suggestion.date { self.date = dt }
         if let n = suggestion.notes { self.notes = n }
@@ -149,6 +151,7 @@ private extension ShareExtensionView {
             amountCHF: isCHF ? parsedAmt.exactString : "0",
             originalAmount: (!isCHF && parsedAmt > 0) ? parsedAmt.exactString : nil,
             originalCurrency: (!isCHF && parsedAmt > 0) ? originalCurrency.uppercased() : nil,
+            categoryId: suggestedCategoryId,
             notes: notes,
             status: status,
             originalFilename: filename,

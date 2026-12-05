@@ -76,12 +76,18 @@ struct IOSExpenseFormSheet: View {
                     }
                 }
 
-                Section("Foreign Currency (Optional)") {
+                Section {
                     HStack {
                         TextField("Original Amount", text: $originalAmountText).keyboardType(.decimalPad)
                         Divider()
                         TextField("EUR / USD", text: $originalCurrency)
                             .textInputAutocapitalization(.characters).frame(width: 88)
+                    }
+                } header: {
+                    Text("Foreign Currency (Optional)")
+                } footer: {
+                    if !originalCurrency.trimmingCharacters(in: .whitespaces).isEmpty && Decimal.parse(amountCHFText) <= 0 {
+                        Text("Enter the CHF equivalent above to save as complete, or tap Later to review on Mac.")
                     }
                 }
 
@@ -151,8 +157,13 @@ private extension IOSExpenseFormSheet {
                     originalCurrency = curr
                 }
             }
-        } else if let exp = existingExpense, let firstAtt = appState.attachments(for: exp.id).first {
-            previewPDFData = appState.readAttachmentData(firstAtt)
+        } else if let exp = existingExpense,
+                  let firstAtt = appState.attachments(for: exp.id).first,
+                  let pkgURL = appState.packageURL {
+            let relPath = firstAtt.relativePath
+            previewPDFData = await Task.detached(priority: .userInitiated) {
+                IOSPackageCoordinator.readFileData(relativePath: relPath, in: pkgURL)
+            }.value
         }
     }
 

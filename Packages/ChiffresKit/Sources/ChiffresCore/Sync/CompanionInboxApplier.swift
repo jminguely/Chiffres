@@ -2,7 +2,7 @@ import Foundation
 import GRDB
 
 extension CompanionInbox {
-    static func applyInboxEvent(_ ev: CompanionInboxEvent, in db: Database) throws -> (Int, Int, Int) {
+    static func applyInboxEvent(_ ev: CompanionInboxEvent, in db: Database) throws -> (exp: Int, pay: Int, sent: Int, time: Int) {
         switch ev.payload {
         case .upsertExpense(var expense, let attachments):
             if try ExpenseCategory.fetchOne(db, key: expense.categoryId) == nil {
@@ -16,14 +16,14 @@ extension CompanionInbox {
                 att.expenseId = expense.id
                 try att.save(db)
             }
-            return (1, 0, 0)
+            return (1, 0, 0, 0)
 
         case .deleteExpense(let expenseId):
             _ = try Expense.deleteOne(db, key: expenseId)
-            return (1, 0, 0)
+            return (1, 0, 0, 0)
 
         case .logPayment(let paymentId, let documentId, let amountStr, let paymentDate, let methodName, let reference, let notes):
-            guard var doc = try Document.fetchOne(db, key: documentId) else { return (0, 0, 0) }
+            guard var doc = try Document.fetchOne(db, key: documentId) else { return (0, 0, 0, 0) }
             if try Payment.fetchOne(db, key: paymentId) == nil {
                 let amt = Decimal.parse(amountStr)
                 try Payment(
@@ -46,10 +46,10 @@ extension CompanionInbox {
                     details: "\(SwissFormat.amount(amt, currency: doc.currencyCode)) via \(methodName) from \(ev.deviceName)"
                 ).insert(db)
             }
-            return (0, 1, 0)
+            return (0, 1, 0, 0)
 
         case .markDocumentSent(let documentId, let sentDate, let frozenPdfRelPath):
-            guard var doc = try Document.fetchOne(db, key: documentId) else { return (0, 0, 0) }
+            guard var doc = try Document.fetchOne(db, key: documentId) else { return (0, 0, 0, 0) }
             if doc.status == .draft { doc.status = .sent }
             doc.isLocked = true
             doc.sentDate = doc.sentDate ?? sentDate
@@ -64,7 +64,31 @@ extension CompanionInbox {
                 documentId: doc.id, documentNumber: doc.number,
                 action: "Sent & Locked (Companion)", details: "Marked sent from \(ev.deviceName)."
             ).insert(db)
-            return (0, 0, 1)
+            return (0, 0, 1, 0)
+
+        case .upsertTimeEntry(var entry):
+            guard try Client.fetchOne(db, key: entry.clientId) != nil else { return (0, 0, 0, 0) }
+            if let existing = try TimeEntry.fetchOne(db, key: entry.id), existing.isBilled {
+                return (0, 0, 0, 0)
+            }
+            if let projectId = entry.projectId {
+                if let project = try Project.fetchOne(db, key: projectId), project.clientId == entry.clientId {
+                    // valid
+                } else {
+                    entry.projectId = nil
+                }
+            }
+            entry.billedDocumentId = nil
+            entry.billedDocumentItemId = nil
+            try entry.save(db)
+            return (0, 0, 0, 1)
+
+        case .deleteTimeEntry(let entryId):
+            guard let existing = try TimeEntry.fetchOne(db, key: entryId), !existing.isBilled else {
+                return (0, 0, 0, 0)
+            }
+            _ = try TimeEntry.deleteOne(db, key: entryId)
+            return (0, 0, 0, 1)
         }
     }
 }
