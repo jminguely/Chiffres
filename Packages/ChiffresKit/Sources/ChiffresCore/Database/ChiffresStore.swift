@@ -1435,6 +1435,116 @@ public final class ChiffresStore: Sendable {
         }
     }
 
+    // MARK: - Expense Attachments
+
+    public func fetchExpenseAttachments(expenseId: String) throws -> [ExpenseAttachment] {
+        try database.dbQueue.read { db in
+            try ExpenseAttachment
+                .filter(Column("expenseId") == expenseId)
+                .order(Column("createdAt").asc)
+                .fetchAll(db)
+        }
+    }
+
+    public func fetchAllExpenseAttachments() throws -> [ExpenseAttachment] {
+        try database.dbQueue.read { db in
+            try ExpenseAttachment.order(Column("createdAt").asc).fetchAll(db)
+        }
+    }
+
+    public func saveExpenseAttachment(_ attachment: ExpenseAttachment) throws {
+        try database.dbQueue.write { db in
+            try attachment.save(db)
+        }
+    }
+
+    public func deleteExpenseAttachment(id: String) throws {
+        try database.dbQueue.write { db in
+            _ = try ExpenseAttachment.deleteOne(db, key: id)
+        }
+    }
+
+    public func addAttachment(
+        toExpense expense: Expense,
+        data: Data,
+        originalFilename: String,
+        mimeType: String = "application/pdf"
+    ) throws -> ExpenseAttachment {
+        guard let package else {
+            throw ChiffresError.invalidOperation("No active package available to store attachment.")
+        }
+        let ext = (originalFilename as NSString).pathExtension.isEmpty
+            ? (mimeType.lowercased().contains("pdf") ? "pdf" : "jpg")
+            : (originalFilename as NSString).pathExtension
+        let attId = UUID().uuidString
+        let relPath = ChiffresPackage.makeReceiptRelativePath(
+            date: expense.expenseDate,
+            label: expense.label,
+            fileExtension: ext,
+            attachmentId: attId
+        )
+        try package.writeAsset(data: data, relativePath: relPath)
+        let att = ExpenseAttachment(
+            id: attId,
+            expenseId: expense.id,
+            relativePath: relPath,
+            originalFilename: originalFilename,
+            mimeType: mimeType,
+            fileSizeBytes: data.count
+        )
+        try saveExpenseAttachment(att)
+        return att
+    }
+
+    public func fetchAppliedInboxEventIds() throws -> Set<String> {
+        try database.dbQueue.read { db in
+            // Graceful fallback when reading a pre-v6 database read-only
+            guard try db.tableExists(AppliedInboxEvent.databaseTableName) else { return [] }
+            let rows = try AppliedInboxEvent.fetchAll(db)
+            return Set(rows.map(\.eventId))
+        }
+    }
+
+    /// Safe read-only fetch of expense attachments that degrades gracefully on pre-v6 databases.
+    public func fetchAllExpenseAttachmentsSafely() throws -> [ExpenseAttachment] {
+        try database.dbQueue.read { db in
+            guard try db.tableExists(ExpenseAttachment.databaseTableName) else { return [] }
+            return try ExpenseAttachment.order(Column("createdAt").asc).fetchAll(db)
+        }
+    }
+
+    /// Safe read-only fetch of expenses that works even on a pre-v6 database opened read-only from iOS.
+    public func fetchExpensesSafely(year: Int? = nil) throws -> [Expense] {
+        try database.dbQueue.read { db in
+            let cols = try db.columns(in: Expense.databaseTableName).map(\.name)
+            let hasV6 = cols.contains("status")
+            let all: [Expense]
+            if hasV6 {
+                all = try Expense.order(Column("expenseDate").desc, Column("createdAt").desc).fetchAll(db)
+            } else {
+                let rows = try Row.fetchAll(db, sql: "SELECT id, expenseDate, label, categoryId, amountCHF, notes, createdAt, updatedAt FROM expenses ORDER BY expenseDate DESC, createdAt DESC")
+                all = rows.map { row in
+                    Expense(
+                        id: row["id"],
+                        expenseDate: row["expenseDate"],
+                        label: row["label"],
+                        categoryId: row["categoryId"],
+                        amountCHF: Decimal.parse(row["amountCHF"] ?? "0"),
+                        notes: row["notes"] ?? "",
+                        status: .complete,
+                        originalAmount: nil,
+                        originalCurrency: nil,
+                        createdAt: row["createdAt"],
+                        updatedAt: row["updatedAt"]
+                    )
+                }
+            }
+            guard let year else { return all }
+            let cal = Calendar.current
+            return all.filter { cal.component(.year, from: $0.expenseDate) == year }
+        }
+    }
+
     // MARK: - Vouchers & Voucher Layouts
 
     public func fetchVoucherLayouts(includeArchived: Bool = false) throws -> [VoucherLayout] {
@@ -1646,7 +1756,7 @@ public final class ChiffresStore: Sendable {
                 yearsSet.insert(cal.component(.year, from: doc.issueDate))
             }
 
-            for exp in allExpenses {
+            for exp in allExpenses where exp.countsInAccounting {
                 let ey = cal.component(.year, from: exp.expenseDate)
                 let em = cal.component(.month, from: exp.expenseDate) - 1
                 yearsSet.insert(ey)

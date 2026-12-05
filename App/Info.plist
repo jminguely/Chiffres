@@ -65,9 +65,7 @@
 			<key>UTTypeTagSpecification</key>
 			<dict>
 				<key>public.filename-extension</key>
-				<array>
-					<string>chiffres</string>
-				</array>
+				<string></string>
 			</dict>
 		</dict>
 	</array>

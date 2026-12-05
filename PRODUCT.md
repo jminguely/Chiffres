@@ -4,7 +4,7 @@
 
 ## Platform
 
-macOS (native SwiftUI, macOS 15+). Not web, iOS or Android. An iPad/iPhone companion is planned but undecided; do not design for it yet.
+macOS (native SwiftUI, macOS 15+) as the primary desktop app, plus a native iOS & iPadOS companion app (`ChiffresIOS`, iOS/iPadOS 18+) with a Share Extension (`ChiffresShareExtension`). Both share `ChiffresCore` and `ChiffresPDF` and operate on the same portable `.chiffres` package in iCloud Drive.
 
 ## Users
 
@@ -31,7 +31,7 @@ Local-first, Swiss-specific alternative to cloud invoicing tools, and a successo
 - Layout editor, vouchers, dashboard, recurring templates, time log, expenses, Grand Livre exports.
 - Constraints to preserve: local-first storage, GrandTotal compatibility, Swiss conventions (TVA, QR-bill, CHF formatting), FR/EN/DE document languages.
 - The app UI itself is in English while documents are multilingual.
-- Undecided: iPad/iPhone companion scope.
+- iOS/iPadOS companion scope: receipt scanning (camera + PDF/photo import + Share Extension + on-device Swiss QR-bill/OCR prefill), expense review, invoice/estimate browsing & PDF sharing, quick payment logging, and YTD dashboard via read-only SQLite + conflict-free append-only `.chiffres/inbox/`.
 
 ## Evidence on Hand
 

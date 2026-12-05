@@ -4,6 +4,7 @@ import ChiffresCore
 public struct FiscalYearExportResult: Sendable {
     public let destinationURL: URL
     public let exportedInvoicePDFCount: Int
+    public let exportedReceiptCount: Int
     public let grandLivrePDFURL: URL
     public let grandLivreCSVURL: URL
 }
@@ -78,6 +79,45 @@ public enum FiscalYearExporter {
             exportedCount += 1
         }
 
+        // Export expense receipts into <YYYY>/Receipts/
+        let yearExpenses = try store.fetchExpenses(year: year)
+            .filter(\.countsInAccounting)
+            .sorted { $0.expenseDate < $1.expenseDate }
+        let allAttachments = (try? store.fetchAllExpenseAttachmentsSafely()) ?? []
+        let attachmentsByExpense = Dictionary(grouping: allAttachments, by: \.expenseId)
+
+        var receiptFilenamesByExpenseId: [String: [String]] = [:]
+        var exportedReceiptCount = 0
+        var usedReceiptNames = Set<String>()
+        let receiptsDir = yearDir.appendingPathComponent("Receipts", isDirectory: true)
+
+        for exp in yearExpenses {
+            let atts = attachmentsByExpense[exp.id] ?? []
+            guard !atts.isEmpty else { continue }
+            if !fm.fileExists(atPath: receiptsDir.path) {
+                try fm.createDirectory(at: receiptsDir, withIntermediateDirectories: true)
+            }
+            for (idx, att) in atts.enumerated() {
+                guard let data = package?.readAsset(relativePath: att.relativePath) else { continue }
+                let day = SwissFormat.isoDay(exp.expenseDate)
+                let slug = ChiffresPackage.sanitizeFilenameComponent(exp.label, maxLength: 36)
+                let amtStr = exp.amountDecimal.rounded(scale: 2).exactString
+                let ext = URL(fileURLWithPath: att.relativePath).pathExtension
+                let finalExt = ext.isEmpty ? "pdf" : ext.lowercased()
+                let suffix = atts.count > 1 ? "_\(idx + 1)" : ""
+                var name = "\(day)_\(slug)_\(amtStr)CHF\(suffix).\(finalExt)"
+                var counter = 2
+                while usedReceiptNames.contains(name) {
+                    name = "\(day)_\(slug)_\(amtStr)CHF\(suffix)_\(counter).\(finalExt)"
+                    counter += 1
+                }
+                usedReceiptNames.insert(name)
+                try data.write(to: receiptsDir.appendingPathComponent(name), options: .atomic)
+                receiptFilenamesByExpenseId[exp.id, default: []].append(name)
+                exportedReceiptCount += 1
+            }
+        }
+
         // Write CSVs
         let report = try GrandLivreEngine.generateReport(store: store, year: year)
         let glCSV = GrandLivreEngine.grandLivreCSV(report: report)
@@ -90,7 +130,11 @@ public enum FiscalYearExporter {
         let payCSV = try GrandLivreEngine.paymentsCSV(store: store, year: year)
         try payCSV.write(to: yearDir.appendingPathComponent("payments_\(year).csv"), atomically: true, encoding: .utf8)
 
-        let expCSV = try GrandLivreEngine.expensesCSV(store: store, year: year)
+        let expCSV = try GrandLivreEngine.expensesCSV(
+            store: store,
+            year: year,
+            receiptFilenamesByExpenseId: receiptFilenamesByExpenseId
+        )
         try expCSV.write(to: yearDir.appendingPathComponent("expenses_\(year).csv"), atomically: true, encoding: .utf8)
 
         // Write Grand Livre PDF
@@ -101,6 +145,7 @@ public enum FiscalYearExporter {
         return FiscalYearExportResult(
             destinationURL: yearDir,
             exportedInvoicePDFCount: exportedCount,
+            exportedReceiptCount: exportedReceiptCount,
             grandLivrePDFURL: glPDFURL,
             grandLivreCSVURL: glCSVURL
         )

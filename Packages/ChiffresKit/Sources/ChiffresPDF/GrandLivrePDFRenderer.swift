@@ -1,7 +1,11 @@
 import Foundation
 import CoreGraphics
 import CoreText
+#if canImport(AppKit)
 import AppKit
+#elseif canImport(UIKit)
+import UIKit
+#endif
 import PDFKit
 import ChiffresCore
 
@@ -22,15 +26,15 @@ public enum GrandLivrePDFRenderer {
               let ctx = CGContext(consumer: consumer, mediaBox: &mediaBox, nil)
         else { return Data() }
 
-        let titleFont = NSFont(name: "HelveticaNeue-Bold", size: 15) ?? NSFont.boldSystemFont(ofSize: 15)
-        let sectionFont = NSFont(name: "HelveticaNeue-Bold", size: 10.5) ?? NSFont.boldSystemFont(ofSize: 10.5)
-        let boldFont = NSFont(name: "HelveticaNeue-Bold", size: 8.5) ?? NSFont.boldSystemFont(ofSize: 8.5)
-        let regularFont = NSFont(name: "HelveticaNeue", size: 8.5) ?? NSFont.systemFont(ofSize: 8.5)
-        let smallFont = NSFont(name: "HelveticaNeue", size: 7.5) ?? NSFont.systemFont(ofSize: 7.5)
-        let textColor = NSColor(calibratedWhite: 0.1, alpha: 1.0)
-        let mutedColor = NSColor(calibratedWhite: 0.42, alpha: 1.0)
-        let incomeColor = NSColor(calibratedRed: 0.07, green: 0.45, blue: 0.24, alpha: 1.0)
-        let expenseColor = NSColor(calibratedRed: 0.68, green: 0.14, blue: 0.14, alpha: 1.0)
+        let titleFont = PlatformGraphics.namedFont("HelveticaNeue-Bold", size: 15, boldFallback: true)
+        let sectionFont = PlatformGraphics.namedFont("HelveticaNeue-Bold", size: 10.5, boldFallback: true)
+        let boldFont = PlatformGraphics.namedFont("HelveticaNeue-Bold", size: 8.5, boldFallback: true)
+        let regularFont = PlatformGraphics.namedFont("HelveticaNeue", size: 8.5, boldFallback: false)
+        let smallFont = PlatformGraphics.namedFont("HelveticaNeue", size: 7.5, boldFallback: false)
+        let textColor = PlatformGraphics.color(white: 0.1, alpha: 1.0)
+        let mutedColor = PlatformGraphics.color(white: 0.42, alpha: 1.0)
+        let incomeColor = PlatformGraphics.color(red: 0.07, green: 0.45, blue: 0.24, alpha: 1.0)
+        let expenseColor = PlatformGraphics.color(red: 0.68, green: 0.14, blue: 0.14, alpha: 1.0)
         let ruleColor = CGColor(gray: 0.78, alpha: 1.0)
         let darkRule = CGColor(gray: 0.18, alpha: 1.0)
 
@@ -38,7 +42,7 @@ public enum GrandLivrePDFRenderer {
 
         func cgY(_ topY: CGFloat) -> CGFloat { pageH - topY }
 
-        func drawLine(_ text: String, font: NSFont, color: NSColor, x: CGFloat, topY: CGFloat, w: CGFloat, align: NSTextAlignment = .left) {
+        func drawLine(_ text: String, font: PlatformFont, color: PlatformColor, x: CGFloat, topY: CGFloat, w: CGFloat, align: NSTextAlignment = .left) {
             let ps = NSMutableParagraphStyle()
             ps.alignment = align
             ps.lineBreakMode = .byTruncatingTail

@@ -213,6 +213,18 @@ public struct ExpenseCategory: Codable, Hashable, Sendable, Identifiable, Fetcha
     }
 }
 
+public enum ExpenseStatus: String, Codable, Hashable, Sendable, CaseIterable {
+    case complete
+    case needsReview = "needs_review"
+
+    public var displayName: String {
+        switch self {
+        case .complete: return "Complete"
+        case .needsReview: return "Needs Review"
+        }
+    }
+}
+
 public struct Expense: Codable, Hashable, Sendable, Identifiable, FetchableRecord, PersistableRecord {
     public static let databaseTableName = "expenses"
 
@@ -222,6 +234,9 @@ public struct Expense: Codable, Hashable, Sendable, Identifiable, FetchableRecor
     public var categoryId: String
     public var amountCHF: String
     public var notes: String
+    public var status: ExpenseStatus
+    public var originalAmount: String?
+    public var originalCurrency: String?
     public var createdAt: Date
     public var updatedAt: Date
 
@@ -232,6 +247,9 @@ public struct Expense: Codable, Hashable, Sendable, Identifiable, FetchableRecor
         categoryId: String,
         amountCHF: Decimal,
         notes: String = "",
+        status: ExpenseStatus = .complete,
+        originalAmount: Decimal? = nil,
+        originalCurrency: String? = nil,
         createdAt: Date = Date(),
         updatedAt: Date = Date()
     ) {
@@ -241,9 +259,68 @@ public struct Expense: Codable, Hashable, Sendable, Identifiable, FetchableRecor
         self.categoryId = categoryId
         self.amountCHF = amountCHF.exactString
         self.notes = notes
+        self.status = status
+        self.originalAmount = originalAmount?.exactString
+        self.originalCurrency = originalCurrency?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == true ? nil : originalCurrency
         self.createdAt = createdAt
         self.updatedAt = updatedAt
     }
 
     public var amountDecimal: Decimal { Decimal.parse(amountCHF) }
+    public var originalAmountDecimal: Decimal? {
+        guard let originalAmount, !originalAmount.isEmpty else { return nil }
+        return Decimal.parse(originalAmount)
+    }
+    public var needsReview: Bool { status == .needsReview }
+    public var countsInAccounting: Bool { status == .complete && amountDecimal > 0 }
+}
+
+public struct ExpenseAttachment: Codable, Hashable, Sendable, Identifiable, FetchableRecord, PersistableRecord {
+    public static let databaseTableName = "expense_attachments"
+
+    public var id: String
+    public var expenseId: String
+    public var relativePath: String
+    public var originalFilename: String
+    public var mimeType: String
+    public var fileSizeBytes: Int
+    public var createdAt: Date
+
+    public init(
+        id: String = UUID().uuidString,
+        expenseId: String,
+        relativePath: String,
+        originalFilename: String,
+        mimeType: String = "application/pdf",
+        fileSizeBytes: Int = 0,
+        createdAt: Date = Date()
+    ) {
+        self.id = id
+        self.expenseId = expenseId
+        self.relativePath = relativePath
+        self.originalFilename = originalFilename
+        self.mimeType = mimeType
+        self.fileSizeBytes = fileSizeBytes
+        self.createdAt = createdAt
+    }
+
+    public var isPDF: Bool {
+        mimeType.lowercased().contains("pdf") || relativePath.lowercased().hasSuffix(".pdf")
+    }
+}
+
+public struct AppliedInboxEvent: Codable, Hashable, Sendable, FetchableRecord, PersistableRecord {
+    public static let databaseTableName = "applied_inbox_events"
+
+    public var eventId: String
+    public var kind: String
+    public var deviceName: String
+    public var appliedAt: Date
+
+    public init(eventId: String, kind: String, deviceName: String, appliedAt: Date = Date()) {
+        self.eventId = eventId
+        self.kind = kind
+        self.deviceName = deviceName
+        self.appliedAt = appliedAt
+    }
 }

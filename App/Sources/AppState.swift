@@ -85,6 +85,7 @@ final class AppState {
     var timeEntries: [TimeEntry] = []
     var expenseCategories: [ExpenseCategory] = []
     var expenses: [Expense] = []
+    var expenseAttachments: [ExpenseAttachment] = []
     var dashboard: DashboardSnapshot?
 
     // Stripe sync state
@@ -138,6 +139,7 @@ final class AppState {
                 self.foreignLockMessage = "This package appears to be open on '\(warn.hostName)' (since \(SwissFormat.date(warn.openedAt))). Avoid editing simultaneously across synced Macs."
                 self.showForeignLockAlert = true
             }
+            ingestCompanionInbox(silentIfEmpty: true)
             reloadAll()
 
             if profile.stripeAutoSyncOnLaunch && hasConfiguredStripeKey {
@@ -193,6 +195,7 @@ final class AppState {
             self.timeEntries = try store.fetchTimeEntries()
             self.expenseCategories = try store.fetchExpenseCategories(includeArchived: true)
             self.expenses = try store.fetchExpenses()
+            self.expenseAttachments = try store.fetchAllExpenseAttachments()
             self.dashboard = try store.computeDashboard(year: selectedYear)
         } catch {
             self.errorAlertMessage = "Database reload error: \(error.localizedDescription)"
@@ -247,6 +250,33 @@ final class AppState {
 
     var activeVouchersBadgeCount: Int {
         vouchers.filter { !$0.archived && ($0.effectiveStatus == .pending || $0.effectiveStatus == .issued) }.count
+    }
+
+    var needsReviewExpensesCount: Int {
+        expenses.filter(\.needsReview).count
+    }
+
+    func attachments(for expenseId: String) -> [ExpenseAttachment] {
+        expenseAttachments.filter { $0.expenseId == expenseId }
+    }
+
+    /// Ingests any append-only companion events sitting in `<package>/inbox/` into `chiffres.sqlite`.
+    func ingestCompanionInbox(silentIfEmpty: Bool = true) {
+        guard let pkg = package, let store else { return }
+        do {
+            let report = try CompanionInbox.ingestPendingEvents(from: pkg, store: store)
+            if report.hasChanges {
+                reloadAll()
+                let noun = report.appliedCount == 1 ? "item" : "items"
+                showToast("Imported \(report.appliedCount) \(noun) from companion")
+            } else if !silentIfEmpty {
+                showToast("Companion inbox is up to date")
+            }
+        } catch {
+            if !silentIfEmpty {
+                errorAlertMessage = "Companion inbox sync failed: \(error.localizedDescription)"
+            }
+        }
     }
 
     var currentPackageKeychainId: String {

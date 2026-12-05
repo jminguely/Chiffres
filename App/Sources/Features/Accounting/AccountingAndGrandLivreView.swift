@@ -18,6 +18,8 @@ struct AccountingAndGrandLivreView: View {
     @State private var expCategoryId: String = ""
     @State private var expAmountText: String = ""
     @State private var expNotes: String = ""
+    @State private var showNeedsReviewOnly: Bool = false
+    @State private var editingExpense: Expense?
 
     // Category management
     @State private var newCategoryName: String = ""
@@ -32,7 +34,12 @@ struct AccountingAndGrandLivreView: View {
 
     private var yearExpenses: [Expense] {
         let cal = Calendar.current
-        return appState.expenses.filter { cal.component(.year, from: $0.expenseDate) == appState.selectedYear }
+        let base = appState.expenses.filter { cal.component(.year, from: $0.expenseDate) == appState.selectedYear }
+        return showNeedsReviewOnly ? base.filter(\.needsReview) : base
+    }
+
+    private var allNeedsReviewExpenses: [Expense] {
+        appState.expenses.filter(\.needsReview)
     }
 
     var body: some View {
@@ -89,6 +96,12 @@ struct AccountingAndGrandLivreView: View {
         .onChange(of: appState.expenses) { _, _ in refreshReport() }
         .onChange(of: appState.documents) { _, _ in refreshReport() }
         .onChange(of: showPDFPreview) { _, _ in refreshPreview() }
+        .sheet(item: $editingExpense) { exp in
+            ExpenseEditorSheet(expense: exp) {
+                refreshReport()
+            }
+            .environment(appState)
+        }
     }
 
     // MARK: - Tab 1: Grand Livre
@@ -265,11 +278,31 @@ struct AccountingAndGrandLivreView: View {
                     .padding(6)
                 }
 
+                if !allNeedsReviewExpenses.isEmpty {
+                    HStack(spacing: 10) {
+                        Image(systemName: "tray.full.fill")
+                            .foregroundStyle(.orange)
+                        Text("\(allNeedsReviewExpenses.count) companion receipt(s) need review before inclusion in the Grand Livre.")
+                            .font(.callout.weight(.medium))
+                        Spacer()
+                        Toggle("Show Needs Review Only", isOn: $showNeedsReviewOnly)
+                            .toggleStyle(.button)
+                            .controlSize(.small)
+                    }
+                    .padding(10)
+                    .background(Color.orange.opacity(0.10), in: RoundedRectangle(cornerRadius: 8))
+                    .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Color.orange.opacity(0.28), lineWidth: 1))
+                }
+
                 HStack {
-                    let sum = yearExpenses.reduce(Decimal.zero) { $0 + $1.amountDecimal }
-                    Text("\(yearExpenses.count) expense(s) in \(String(appState.selectedYear)) • Total: \(SwissFormat.amount(sum, currency: "CHF"))")
+                    let completeList = yearExpenses.filter(\.countsInAccounting)
+                    let sum = completeList.reduce(Decimal.zero) { $0 + $1.amountDecimal }
+                    Text("\(completeList.count) validated expense(s) in \(String(appState.selectedYear)) • Total: \(SwissFormat.amount(sum, currency: "CHF"))")
                         .font(.callout.weight(.medium).monospacedDigit())
                     Spacer()
+                    Button { appState.ingestCompanionInbox(silentIfEmpty: false) } label: {
+                        Label("Sync Companion Inbox", systemImage: "iphone.and.arrow.forward")
+                    }
                     Button { importExpensesCSV() } label: {
                         Label("Import Expenses CSV...", systemImage: "square.and.arrow.down")
                     }
@@ -290,12 +323,35 @@ struct AccountingAndGrandLivreView: View {
                 List {
                     ForEach(yearExpenses) { exp in
                         let cat = appState.expenseCategories.first(where: { $0.id == exp.categoryId })
+                        let atts = appState.attachments(for: exp.id)
                         HStack(spacing: 12) {
                             Text(SwissFormat.date(exp.expenseDate))
                                 .font(.callout.monospacedDigit())
                                 .frame(width: 82, alignment: .leading)
-                            Text(exp.label)
-                                .fontWeight(.medium)
+                            VStack(alignment: .leading, spacing: 2) {
+                                HStack(spacing: 6) {
+                                    Text(exp.label.isEmpty ? "Untitled Receipt" : exp.label)
+                                        .fontWeight(.medium)
+                                    if exp.needsReview {
+                                        Text("Needs Review")
+                                            .font(.caption2.weight(.semibold))
+                                            .foregroundStyle(.orange)
+                                            .padding(.horizontal, 6)
+                                            .padding(.vertical, 1)
+                                            .background(Color.orange.opacity(0.14), in: Capsule())
+                                    }
+                                    if !atts.isEmpty {
+                                        Label("\(atts.count)", systemImage: "paperclip")
+                                            .font(.caption2)
+                                            .foregroundStyle(.secondary)
+                                    }
+                                }
+                                if let origAmt = exp.originalAmountDecimal, let origCur = exp.originalCurrency, origCur.uppercased() != "CHF" {
+                                    Text("Original: \(SwissFormat.amount(origAmt, currency: origCur))")
+                                        .font(.caption2)
+                                        .foregroundStyle(.secondary)
+                                }
+                            }
                             Spacer()
                             if let cat {
                                 HStack(spacing: 5) {
@@ -307,15 +363,22 @@ struct AccountingAndGrandLivreView: View {
                                 .padding(.vertical, 2)
                                 .background(Color(hex: cat.colorHex).opacity(0.12), in: Capsule())
                             }
-                            Text(SwissFormat.amount(exp.amountDecimal, currency: "CHF"))
+                            Text(exp.amountDecimal > 0 ? SwissFormat.amount(exp.amountDecimal, currency: "CHF") : "—")
                                 .font(.callout.weight(.semibold).monospacedDigit())
                                 .frame(width: 110, alignment: .trailing)
+                            Button { editingExpense = exp } label: {
+                                Image(systemName: atts.isEmpty ? "pencil" : "doc.text.magnifyingglass")
+                            }
+                            .buttonStyle(.borderless)
+                            .help("Edit expense & view receipts")
                             Button(role: .destructive) { deleteExpense(exp) } label: {
                                 Image(systemName: "trash")
                             }
                             .buttonStyle(.borderless)
                         }
                         .padding(.vertical, 2)
+                        .contentShape(Rectangle())
+                        .onTapGesture(count: 2) { editingExpense = exp }
                     }
                 }
                 .listStyle(.inset)
@@ -488,7 +551,8 @@ struct AccountingAndGrandLivreView: View {
         if panel.runModal() == .OK, let dest = panel.url {
             do {
                 let res = try FiscalYearExporter.export(year: appState.selectedYear, to: dest, store: store, package: appState.package)
-                appState.showToast("Exported \(res.exportedInvoicePDFCount) PDFs + Grand Livre to \(res.destinationURL.lastPathComponent)/")
+                let receiptsSuffix = res.exportedReceiptCount > 0 ? " + \(res.exportedReceiptCount) receipts" : ""
+                appState.showToast("Exported \(res.exportedInvoicePDFCount) PDFs\(receiptsSuffix) + Grand Livre to \(res.destinationURL.lastPathComponent)/")
                 NSWorkspace.shared.open(res.destinationURL)
             } catch {
                 appState.errorAlertMessage = error.localizedDescription

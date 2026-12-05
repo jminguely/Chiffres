@@ -3,6 +3,7 @@ options:
   bundleIdPrefix: ch.minguely
   deploymentTarget:
     macOS: "15.0"
+    iOS: "18.0"
   xcodeVersion: "16.0"
   createIntermediateGroups: true
 
@@ -71,4 +72,106 @@ targets:
               - com.apple.package
             UTTypeTagSpecification:
               public.filename-extension:
+
+  ChiffresIOS:
+    type: application
+    platform: iOS
+    sources:
+      - path: ChiffresIOS/Sources
+      - path: ChiffresIOS/Resources
+        buildPhase: resources
+    dependencies:
+      - package: ChiffresKit
+        product: ChiffresCore
+      - package: ChiffresKit
+        product: ChiffresPDF
+      - target: ChiffresShareExtension
+        embed: true
+    settings:
+      base:
+        PRODUCT_NAME: ChiffresIOS
+        PRODUCT_BUNDLE_IDENTIFIER: ch.minguely.Chiffres.ios
+        SWIFT_VERSION: "6.0"
+        SWIFT_STRICT_CONCURRENCY: complete
+        IPHONEOS_DEPLOYMENT_TARGET: "18.0"
+        TARGETED_DEVICE_FAMILY: "1,2"
+        CODE_SIGN_STYLE: Automatic
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        GENERATE_INFOPLIST_FILE: NO
+        CODE_SIGN_ENTITLEMENTS: ChiffresIOS/ChiffresIOS.entitlements
+        MARKETING_VERSION: "1.0.0"
+        CURRENT_PROJECT_VERSION: "2"
+        SUPPORTS_MACCATALYST: NO
+    info:
+      path: ChiffresIOS/Info.plist
+      properties:
+        CFBundleDisplayName: Chiffres
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        UILaunchScreen: {}
+        UISupportedInterfaceOrientations:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
+        UISupportedInterfaceOrientations~ipad:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationPortraitUpsideDown
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
+        NSCameraUsageDescription: "Chiffres uses the camera to scan paper receipts and Swiss QR-bills into your accounting."
+        LSSupportsOpeningDocumentsInPlace: true
+        UIFileSharingEnabled: true
+        CFBundleDocumentTypes:
+          - CFBundleTypeName: Chiffres Business Package
+            CFBundleTypeRole: Editor
+            LSHandlerRank: Owner
+            LSTypeIsPackage: true
+            LSItemContentTypes:
+              - ch.minguely.chiffres.package
+        UTExportedTypeDeclarations:
+          - UTTypeIdentifier: ch.minguely.chiffres.package
+            UTTypeDescription: Chiffres Business Package
+            UTTypeConformsTo:
+              - com.apple.package
+            UTTypeTagSpecification:
+              public.filename-extension:
+                - chiffres
+
+  ChiffresShareExtension:
+    type: app-extension
+    platform: iOS
+    sources:
+      - path: ChiffresShareExtension
+      - path: ChiffresIOS/Sources/Shared
+    dependencies:
+      - package: ChiffresKit
+        product: ChiffresCore
+    settings:
+      base:
+        PRODUCT_NAME: ChiffresShareExtension
+        PRODUCT_BUNDLE_IDENTIFIER: ch.minguely.Chiffres.ios.ShareExtension
+        SWIFT_VERSION: "6.0"
+        SWIFT_STRICT_CONCURRENCY: complete
+        IPHONEOS_DEPLOYMENT_TARGET: "18.0"
+        TARGETED_DEVICE_FAMILY: "1,2"
+        CODE_SIGN_STYLE: Automatic
+        GENERATE_INFOPLIST_FILE: NO
+        CODE_SIGN_ENTITLEMENTS: ChiffresShareExtension/ChiffresShareExtension.entitlements
+        MARKETING_VERSION: "1.0.0"
+        CURRENT_PROJECT_VERSION: "2"
+        APPLICATION_EXTENSION_API_ONLY: YES
+    info:
+      path: ChiffresShareExtension/Info.plist
+      properties:
+        CFBundleDisplayName: Chiffres
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        NSExtension:
+          NSExtensionPrincipalClass: ShareViewController
+          NSExtensionPointIdentifier: com.apple.share-services
+          NSExtensionAttributes:
+            NSExtensionActivationRule:
+              NSExtensionActivationSupportsImageWithMaxCount: 1
+              NSExtensionActivationSupportsFileWithMaxCount: 1
+
                 - chiffres

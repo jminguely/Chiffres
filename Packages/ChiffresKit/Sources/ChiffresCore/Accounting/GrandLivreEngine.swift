@@ -59,7 +59,7 @@ public enum GrandLivreEngine {
             let payments = try Payment.fetchAll(db)
                 .filter { cal.component(.year, from: $0.paymentDate) == year }
             let expenses = try Expense.fetchAll(db)
-                .filter { cal.component(.year, from: $0.expenseDate) == year }
+                .filter { $0.countsInAccounting && cal.component(.year, from: $0.expenseDate) == year }
             let paidVouchers: [Voucher] = profile.includeVouchersInAccounting
                 ? try Voucher.fetchAll(db).filter { $0.countsAsAccountingRevenue && cal.component(.year, from: $0.purchaseDate) == year }
                 : []
@@ -277,18 +277,28 @@ public enum GrandLivreEngine {
         return lines.joined(separator: "\n") + "\n"
     }
 
-    public static func expensesCSV(store: ChiffresStore, year: Int) throws -> String {
+    public static func expensesCSV(
+        store: ChiffresStore,
+        year: Int,
+        receiptFilenamesByExpenseId: [String: [String]] = [:]
+    ) throws -> String {
         let cats = Dictionary(uniqueKeysWithValues: try store.fetchExpenseCategories(includeArchived: true).map { ($0.id, $0.name) })
-        let expenses = try store.fetchExpenses(year: year).sorted { $0.expenseDate < $1.expenseDate }
+        let expenses = try store.fetchExpenses(year: year)
+            .filter(\.countsInAccounting)
+            .sorted { $0.expenseDate < $1.expenseDate }
 
-        var lines = ["Date;Label;Category;Amount_CHF;Notes"]
+        var lines = ["Date;Label;Category;Amount_CHF;Original_Amount;Original_Currency;Notes;Receipt_Files"]
         for e in expenses {
+            let receipts = (receiptFilenamesByExpenseId[e.id] ?? []).joined(separator: " | ")
             lines.append([
                 SwissFormat.isoDay(e.expenseDate),
                 csvEscape(e.label),
                 csvEscape(cats[e.categoryId] ?? "Other"),
                 e.amountDecimal.rounded(scale: 2).exactString,
-                csvEscape(e.notes)
+                e.originalAmountDecimal.map { $0.rounded(scale: 2).exactString } ?? "",
+                csvEscape(e.originalCurrency ?? ""),
+                csvEscape(e.notes),
+                csvEscape(receipts)
             ].joined(separator: ";"))
         }
         return lines.joined(separator: "\n") + "\n"

@@ -1,7 +1,11 @@
 import Foundation
 import CoreGraphics
 import CoreText
+#if canImport(AppKit)
 import AppKit
+#elseif canImport(UIKit)
+import UIKit
+#endif
 import PDFKit
 import ChiffresCore
 
@@ -487,8 +491,8 @@ public enum DocumentPDFRenderer {
         layout: LayoutConfig,
         pageW: CGFloat,
         pageH: CGFloat,
-        textColor: NSColor,
-        smallFont: NSFont
+        textColor: PlatformColor,
+        smallFont: PlatformFont
     ) {
         let mLeft = mm(layout.marginLeftMm - 4)
         let mRight = mm(layout.marginRightMm - 4)
@@ -594,7 +598,7 @@ public enum DocumentPDFRenderer {
         calc: DocumentCalculation,
         layout: LayoutConfig,
         strings: DocumentPDFStrings,
-        regularFont: NSFont,
+        regularFont: PlatformFont,
         contentW: CGFloat
     ) -> CGFloat {
         var h: CGFloat = 28 // top rule + Total row
@@ -645,8 +649,7 @@ public enum DocumentPDFRenderer {
             }
 
             // Fallback to raster image (PNG / JPEG)
-            if let nsImg = NSImage(data: data),
-               let cgImg = nsImg.cgImage(forProposedRect: nil, context: nil, hints: nil) {
+            if let cgImg = PlatformGraphics.cgImage(from: data) {
                 let scale = min(rect.width / CGFloat(cgImg.width), rect.height / CGFloat(cgImg.height))
                 let drawW = CGFloat(cgImg.width) * scale
                 let drawH = CGFloat(cgImg.height) * scale
@@ -661,8 +664,8 @@ public enum DocumentPDFRenderer {
             ctx.saveGState()
             ctx.setFillColor(CGColor(gray: 0.05, alpha: 1.0))
             ctx.fill(rect)
-            let font = NSFont.boldSystemFont(ofSize: rect.height * 0.52)
-            let attr: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: NSColor.white]
+            let font = PlatformFont.boldSystemFont(ofSize: rect.height * 0.52)
+            let attr: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: PlatformColor.white]
             let line = CTLineCreateWithAttributedString(NSAttributedString(string: letter, attributes: attr))
             let bounds = CTLineGetBoundsWithOptions(line, .useGlyphPathBounds)
             ctx.textPosition = CGPoint(
@@ -677,8 +680,8 @@ public enum DocumentPDFRenderer {
     @discardableResult
     private static func drawSingleLine(
         _ text: String,
-        font: NSFont,
-        color: NSColor,
+        font: PlatformFont,
+        color: PlatformColor,
         x: CGFloat,
         topY: CGFloat,
         width: CGFloat,
@@ -704,7 +707,7 @@ public enum DocumentPDFRenderer {
         return h
     }
 
-    private static func measureMultiline(_ text: String, font: NSFont, width: CGFloat, lineSpacing: CGFloat) -> CGFloat {
+    private static func measureMultiline(_ text: String, font: PlatformFont, width: CGFloat, lineSpacing: CGFloat) -> CGFloat {
         guard !text.isEmpty else { return 0 }
         let pStyle = NSMutableParagraphStyle()
         pStyle.lineSpacing = lineSpacing
@@ -718,8 +721,8 @@ public enum DocumentPDFRenderer {
     @discardableResult
     private static func drawMultiline(
         _ text: String,
-        font: NSFont,
-        color: NSColor,
+        font: PlatformFont,
+        color: PlatformColor,
         x: CGFloat,
         topY: CGFloat,
         width: CGFloat,
@@ -749,9 +752,9 @@ public enum DocumentPDFRenderer {
     /// Builds an NSAttributedString supporting lightweight inline GrandTotal markup (`<br>`, `<b>...</b>`, `<strong>...</strong>`).
     private static func buildRichAttributedString(
         _ raw: String,
-        font: NSFont,
-        boldFont: NSFont,
-        color: NSColor,
+        font: PlatformFont,
+        boldFont: PlatformFont,
+        color: PlatformColor,
         lineSpacing: CGFloat
     ) -> NSAttributedString {
         // Normalize `<br>` / `<br/>` tags cleanly without doubling existing newlines
@@ -792,7 +795,7 @@ public enum DocumentPDFRenderer {
         return result
     }
 
-    private static func measureRichText(_ text: String, font: NSFont, boldFont: NSFont, width: CGFloat, lineSpacing: CGFloat) -> CGFloat {
+    private static func measureRichText(_ text: String, font: PlatformFont, boldFont: PlatformFont, width: CGFloat, lineSpacing: CGFloat) -> CGFloat {
         guard !text.isEmpty else { return 0 }
         let astr = buildRichAttributedString(text, font: font, boldFont: boldFont, color: .black, lineSpacing: lineSpacing)
         let fs = CTFramesetterCreateWithAttributedString(astr)
@@ -803,9 +806,9 @@ public enum DocumentPDFRenderer {
     @discardableResult
     private static func drawRichText(
         _ text: String,
-        font: NSFont,
-        boldFont: NSFont,
-        color: NSColor,
+        font: PlatformFont,
+        boldFont: PlatformFont,
+        color: PlatformColor,
         x: CGFloat,
         topY: CGFloat,
         width: CGFloat,
@@ -835,25 +838,11 @@ public enum DocumentPDFRenderer {
         }.joined(separator: "\n")
     }
 
-    private static func makeFont(family: String, size: CGFloat, bold: Bool) -> NSFont {
-        let weight: NSFont.Weight = bold ? .bold : .regular
-        if let custom = NSFont(name: bold ? "\(family)-Bold" : family, size: size) {
-            return custom
-        }
-        let manager = NSFontManager.shared
-        if let font = manager.font(withFamily: family, traits: bold ? .boldFontMask : [], weight: bold ? 9 : 5, size: size) {
-            return font
-        }
-        return NSFont.systemFont(ofSize: size, weight: weight)
+    private static func makeFont(family: String, size: CGFloat, bold: Bool) -> PlatformFont {
+        PlatformGraphics.font(family: family, size: size, bold: bold)
     }
 
-    private static func nsColor(hex: String) -> NSColor {
-        let cleaned = hex.trimmingCharacters(in: CharacterSet.alphanumerics.inverted)
-        var int: UInt64 = 0
-        Scanner(string: cleaned).scanHexInt64(&int)
-        let r = CGFloat((int >> 16) & 0xFF) / 255.0
-        let g = CGFloat((int >> 8) & 0xFF) / 255.0
-        let b = CGFloat(int & 0xFF) / 255.0
-        return NSColor(calibratedRed: r, green: g, blue: b, alpha: 1.0)
+    private static func nsColor(hex: String) -> PlatformColor {
+        PlatformGraphics.color(hex: hex)
     }
 }

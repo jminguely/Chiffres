@@ -16,6 +16,9 @@ struct ChiffresApp: App {
                         appState.openPackage(at: url)
                     }
                 }
+                .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+                    appState.ingestCompanionInbox(silentIfEmpty: true)
+                }
                 .onReceive(NotificationCenter.default.publisher(for: NSApplication.willTerminateNotification)) { _ in
                     appState.shutdown()
                 }

@@ -29,7 +29,8 @@ Chiffres updates itself, powered by [Sparkle](https://sparkle-project.org):
 - **Dashboard & recurring**: pending/overdue invoices, estimate pipeline, YTD income vs. expenses with a year-over-year chart, unbilled time, upcoming renewals, top clients, and recurring templates with `{YYYY}` tokens.
 - **Time log**: flexible duration entry (`1:30`, `1h30`, `45m`, `1.5`) and one-click conversion of unbilled entries into grouped hourly invoice lines.
 - **Vouchers & read-only Stripe sync**: manual and Stripe-paid gift vouchers, custom A4/A5/A6/DL voucher layouts, and succeeded `PaymentIntents` pulled with a **read-only** restricted API key stored in the macOS Keychain.
-- **Expenses & Grand Livre**: cash-basis ledger with custom categories, CSV import, yearly Grand Livre / income statement (PDF + CSV) and one-click fiscal-year export.
+- **Expenses, Receipts & Grand Livre**: cash-basis ledger with custom categories, PDF/image receipt attachments (`receipts/<YYYY>/`), *Needs Review* inbox, CSV import, yearly Grand Livre / income statement (PDF + CSV) and one-click fiscal-year export including `<YYYY>/Receipts/`.
+- **iOS & iPadOS Companion (`ChiffresIOS` + Share Extension)**: connects to your portable `.chiffres` package in iCloud Drive via read-only SQLite + conflict-free append-only `inbox/` events. Scan paper receipts or Swiss QR-bills with on-device Vision OCR/QR extraction, import PDFs from Files/Mail/WhatsApp via the Share Extension, browse & share invoice/estimate PDFs, log payments, and check YTD KPIs on iPhone & iPad.
 
 ## Build from source
 

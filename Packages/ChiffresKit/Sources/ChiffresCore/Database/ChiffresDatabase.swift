@@ -3,19 +3,31 @@ import GRDB
 
 public final class ChiffresDatabase: Sendable {
     public let dbQueue: DatabaseQueue
+    public let isReadOnly: Bool
 
-    public init(path: String) throws {
+    public init(path: String, readOnly: Bool = false) throws {
+        self.isReadOnly = readOnly
         var config = Configuration()
+        config.readonly = readOnly
         config.foreignKeysEnabled = true
-        config.prepareDatabase { db in
-            // Single-file atomic commits keep SQLite safe inside iCloud Drive / synced folders
-            try db.execute(sql: "PRAGMA journal_mode = DELETE")
-            try db.execute(sql: "PRAGMA synchronous = FULL")
-            try db.execute(sql: "PRAGMA foreign_keys = ON")
+        if !readOnly {
+            config.prepareDatabase { db in
+                // Single-file atomic commits keep SQLite safe inside iCloud Drive / synced folders
+                try db.execute(sql: "PRAGMA journal_mode = DELETE")
+                try db.execute(sql: "PRAGMA synchronous = FULL")
+                try db.execute(sql: "PRAGMA foreign_keys = ON")
+            }
+        } else {
+            config.prepareDatabase { db in
+                // Use immutable/query-only read behavior without modifying the underlying file on iCloud Drive
+                try db.execute(sql: "PRAGMA query_only = ON")
+            }
         }
         self.dbQueue = try DatabaseQueue(path: path, configuration: config)
-        try Self.migrator.migrate(dbQueue)
-        try seedDefaultsIfNeeded()
+        if !readOnly {
+            try Self.migrator.migrate(dbQueue)
+            try seedDefaultsIfNeeded()
+        }
     }
 
     /// In-memory database for unit tests and previews.
@@ -523,6 +535,32 @@ public final class ChiffresDatabase: Sendable {
         migrator.registerMigration("v5_time_entry_start") { db in
             try db.alter(table: "time_entries") { t in
                 t.add(column: "startMinutes", .integer)
+            }
+        }
+
+        migrator.registerMigration("v6_expense_receipts_and_inbox") { db in
+            try db.alter(table: "expenses") { t in
+                t.add(column: "status", .text).notNull().defaults(to: ExpenseStatus.complete.rawValue)
+                t.add(column: "originalAmount", .text)
+                t.add(column: "originalCurrency", .text)
+            }
+
+            try db.create(table: "expense_attachments") { t in
+                t.column("id", .text).primaryKey()
+                t.column("expenseId", .text).notNull().references("expenses", onDelete: .cascade)
+                t.column("relativePath", .text).notNull()
+                t.column("originalFilename", .text).notNull().defaults(to: "")
+                t.column("mimeType", .text).notNull().defaults(to: "application/pdf")
+                t.column("fileSizeBytes", .integer).notNull().defaults(to: 0)
+                t.column("createdAt", .datetime).notNull()
+            }
+            try db.create(index: "idx_expense_attachments_expense", on: "expense_attachments", columns: ["expenseId"])
+
+            try db.create(table: "applied_inbox_events") { t in
+                t.column("eventId", .text).primaryKey()
+                t.column("kind", .text).notNull()
+                t.column("deviceName", .text).notNull().defaults(to: "")
+                t.column("appliedAt", .datetime).notNull()
             }
         }
 

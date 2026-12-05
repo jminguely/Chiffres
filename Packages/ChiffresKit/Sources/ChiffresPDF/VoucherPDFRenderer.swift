@@ -1,7 +1,11 @@
 import Foundation
 import CoreGraphics
 import CoreText
+#if canImport(AppKit)
 import AppKit
+#elseif canImport(UIKit)
+import UIKit
+#endif
 import ChiffresCore
 
 public struct VoucherRenderContext: Sendable {
@@ -107,7 +111,7 @@ public enum VoucherPDFRenderer {
 
         // 1. Crisp white outer page background
         ctx.saveGState()
-        ctx.setFillColor(NSColor.white.cgColor)
+        ctx.setFillColor(PlatformColor.white.cgColor)
         ctx.fill(mediaBox)
         ctx.restoreGState()
 
@@ -393,7 +397,7 @@ public enum VoucherPDFRenderer {
 
     // MARK: - Ambient Circles & Border
 
-    private static func drawAmbientCircles(in ctx: CGContext, cardRect: CGRect, accentColor: NSColor) {
+    private static func drawAmbientCircles(in ctx: CGContext, cardRect: CGRect, accentColor: PlatformColor) {
         let cardW = cardRect.width
         let cardH = cardRect.height
 
@@ -513,8 +517,7 @@ public enum VoucherPDFRenderer {
             ctx.scaleBy(x: scale, y: scale)
             ctx.translateBy(x: -box.minX, y: -box.minY)
             ctx.drawPDFPage(page)
-        } else if let nsImg = NSImage(data: data),
-                  let cgImg = nsImg.cgImage(forProposedRect: nil, context: nil, hints: nil) {
+        } else if let cgImg = PlatformGraphics.cgImage(from: data) {
             let scale = max(rect.width / CGFloat(cgImg.width), rect.height / CGFloat(cgImg.height))
             let drawW = CGFloat(cgImg.width) * scale
             let drawH = CGFloat(cgImg.height) * scale
@@ -526,7 +529,7 @@ public enum VoucherPDFRenderer {
     }
 
     /// Draws a logo top-left aligned inside `rect`. If `tintColor` is non-nil, renders a crisp high-res monochrome tinted version so dark logos stay legible on dark cards.
-    private static func drawGraphicTopLeft(data: Data, tintColor: NSColor?, in ctx: CGContext, rect: CGRect) {
+    private static func drawGraphicTopLeft(data: Data, tintColor: PlatformColor?, in ctx: CGContext, rect: CGRect) {
         if data.starts(with: Data("%PDF".utf8)),
            let provider = CGDataProvider(data: data as CFData),
            let pdfDoc = CGPDFDocument(provider),
@@ -551,8 +554,7 @@ public enum VoucherPDFRenderer {
             return
         }
 
-        if let nsImg = NSImage(data: data),
-           let cgImg = nsImg.cgImage(forProposedRect: nil, context: nil, hints: nil) {
+        if let cgImg = PlatformGraphics.cgImage(from: data) {
             let scale = min(rect.width / CGFloat(cgImg.width), rect.height / CGFloat(cgImg.height))
             let drawW = CGFloat(cgImg.width) * scale
             let drawH = CGFloat(cgImg.height) * scale
@@ -566,7 +568,7 @@ public enum VoucherPDFRenderer {
         }
     }
 
-    private static func renderTintedPDFPage(_ page: CGPDFPage, targetSize: CGSize, tint: NSColor) -> CGImage? {
+    private static func renderTintedPDFPage(_ page: CGPDFPage, targetSize: CGSize, tint: PlatformColor) -> CGImage? {
         let pxScale: CGFloat = 4.0
         let w = max(1, Int(ceil(targetSize.width * pxScale)))
         let h = max(1, Int(ceil(targetSize.height * pxScale)))
@@ -595,7 +597,7 @@ public enum VoucherPDFRenderer {
         return bmp.makeImage()
     }
 
-    private static func renderTintedCGImage(_ image: CGImage, targetSize: CGSize, tint: NSColor) -> CGImage? {
+    private static func renderTintedCGImage(_ image: CGImage, targetSize: CGSize, tint: PlatformColor) -> CGImage? {
         let pxScale: CGFloat = 4.0
         let w = max(1, Int(ceil(targetSize.width * pxScale)))
         let h = max(1, Int(ceil(targetSize.height * pxScale)))
@@ -621,8 +623,8 @@ public enum VoucherPDFRenderer {
     @discardableResult
     private static func drawText(
         _ text: String,
-        font: NSFont,
-        color: NSColor,
+        font: PlatformFont,
+        color: PlatformColor,
         kern: CGFloat,
         align: NSTextAlignment,
         x: CGFloat,
@@ -658,7 +660,7 @@ public enum VoucherPDFRenderer {
 
     private static func measureText(
         _ text: String,
-        font: NSFont,
+        font: PlatformFont,
         kern: CGFloat,
         width: CGFloat,
         align: NSTextAlignment
@@ -683,24 +685,12 @@ public enum VoucherPDFRenderer {
         return max(ceil(fit.height), ceil(font.pointSize * 1.2))
     }
 
-    private static func makeFont(family: String, size: CGFloat, bold: Bool) -> NSFont {
-        if let custom = NSFont(name: bold ? "\(family)-Bold" : family, size: size) {
-            return custom
-        }
-        if let font = NSFontManager.shared.font(withFamily: family, traits: bold ? .boldFontMask : [], weight: bold ? 9 : 5, size: size) {
-            return font
-        }
-        return NSFont.systemFont(ofSize: size, weight: bold ? .bold : .regular)
+    private static func makeFont(family: String, size: CGFloat, bold: Bool) -> PlatformFont {
+        PlatformGraphics.font(family: family, size: size, bold: bold)
     }
 
-    private static func nsColor(hex: String) -> NSColor {
-        let cleaned = hex.trimmingCharacters(in: CharacterSet.alphanumerics.inverted)
-        var int: UInt64 = 0
-        Scanner(string: cleaned).scanHexInt64(&int)
-        let r = CGFloat((int >> 16) & 0xFF) / 255.0
-        let g = CGFloat((int >> 8) & 0xFF) / 255.0
-        let b = CGFloat(int & 0xFF) / 255.0
-        return NSColor(calibratedRed: r, green: g, blue: b, alpha: 1.0)
+    private static func nsColor(hex: String) -> PlatformColor {
+        PlatformGraphics.color(hex: hex)
     }
 }
 

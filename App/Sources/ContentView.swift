@@ -24,7 +24,7 @@ struct ContentView: View {
 
                 Section("Business") {
                     sidebarRow(.clients)
-                    sidebarRow(.accounting)
+                    sidebarRow(.accounting, badge: appState.needsReviewExpensesCount > 0 ? "\(appState.needsReviewExpensesCount)" : nil)
                     sidebarRow(.layouts)
                     sidebarRow(.catalog)
                 }
