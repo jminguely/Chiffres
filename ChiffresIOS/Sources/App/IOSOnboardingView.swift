@@ -6,18 +6,17 @@ struct IOSOnboardingView: View {
 
     var body: some View {
         NavigationStack {
-            VStack(spacing: 24) {
+            VStack(spacing: 28) {
                 Spacer()
-                Image(systemName: "doc.text.viewfinder")
-                    .font(.system(size: 56, weight: .light))
-                    .foregroundStyle(.tint)
-                    .padding(22)
-                    .background(.tint.opacity(0.12), in: RoundedRectangle(cornerRadius: 24, style: .continuous))
 
-                VStack(spacing: 8) {
-                    Text("Chiffres Companion")
+                ChiffresBrandMark(size: 88)
+                    .shadow(color: .black.opacity(0.18), radius: 16, y: 8)
+
+                VStack(spacing: 10) {
+                    Text("Chiffres")
                         .font(.largeTitle.weight(.bold))
-                    Text("Open your portable .chiffres package from iCloud Drive to scan receipts, log expenses, and share invoices on the go.")
+                        .tracking(-0.4)
+                    Text("Open your portable .chiffres package from iCloud Drive to scan receipts, log time, and track invoices.")
                         .font(.body)
                         .foregroundStyle(.secondary)
                         .multilineTextAlignment(.center)
@@ -28,28 +27,35 @@ struct IOSOnboardingView: View {
                     Button(action: onOpenPackage) {
                         Label("Open .chiffres Package", systemImage: "icloud.and.arrow.down")
                             .font(.headline)
+                            .foregroundStyle(.white)
                             .frame(maxWidth: .infinity)
-                            .padding(.vertical, 6)
+                            .frame(minHeight: 52)
+                            .background(ChiffresTheme.vermilion, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
                     }
-                    .buttonStyle(.borderedProminent)
-                    .controlSize(.large)
+                    .buttonStyle(.plain)
 
                     Button(action: onCreateLocalDemo) {
-                        Label("Try with Local Demo Package", systemImage: "sparkles")
+                        Label("Try with Local Demo", systemImage: "sparkles")
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(.primary)
                             .frame(maxWidth: .infinity)
+                            .frame(minHeight: 48)
+                            .chiffresSurface(cornerRadius: 14)
                     }
-                    .buttonStyle(.bordered)
-                    .controlSize(.large)
+                    .buttonStyle(.plain)
                 }
                 .frame(maxWidth: 360)
                 .padding(.horizontal, 24)
 
                 Spacer()
-                Text("Local-first • Read-only SQLite + conflict-free inbox/")
+
+                Text("Local-first • Swiss freelance administration")
                     .font(.caption)
                     .foregroundStyle(.tertiary)
-                    .padding(.bottom, 12)
+                    .padding(.bottom, 16)
             }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(ChiffresTheme.canvas)
             .navigationBarHidden(true)
         }
     }

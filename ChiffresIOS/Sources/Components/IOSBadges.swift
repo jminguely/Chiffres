@@ -22,15 +22,15 @@ struct DocumentStatusPill: View {
     }
 
     private var tint: Color {
-        if document.isOverdue() { return .red }
+        if document.isOverdue() { return ChiffresTheme.critical }
         switch document.status {
         case .draft: return .secondary
-        case .sent: return .blue
+        case .sent: return ChiffresTheme.info
         case .validated: return .purple
         case .declined, .expired: return .secondary
-        case .partiallyPaid: return .orange
-        case .paid: return .green
-        case .cancelled: return .gray
+        case .partiallyPaid: return ChiffresTheme.warning
+        case .paid: return ChiffresTheme.positive
+        case .cancelled: return .secondary
         }
     }
 

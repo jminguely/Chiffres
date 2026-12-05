@@ -219,8 +219,8 @@ public enum ExpenseStatus: String, Codable, Hashable, Sendable, CaseIterable {
 
     public var displayName: String {
         switch self {
-        case .complete: return "Complete"
-        case .needsReview: return "Needs Review"
+        case .complete: return "Reviewed"
+        case .needsReview: return "Pending"
         }
     }
 }

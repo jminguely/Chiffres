@@ -72,11 +72,12 @@ struct IOSTimeLogView: View {
                                     .foregroundStyle(.secondary)
                                 Text(SwissFormat.amount(filteredTotalCHF, currency: "CHF"))
                                     .font(.headline.monospacedDigit())
-                                    .foregroundStyle(.blue)
+                                    .foregroundStyle(ChiffresTheme.vermilion)
                             }
                         }
                         .padding(.vertical, 2)
                     }
+                    .listRowBackground(ChiffresTheme.surface)
                 }
 
                 if filteredEntries.isEmpty {
@@ -93,6 +94,7 @@ struct IOSTimeLogView: View {
                                 editingEntry = entry
                             }
                         }
+                        .listRowBackground(ChiffresTheme.surface)
                         .swipeActions(edge: .trailing) {
                             if !entry.isBilled {
                                 Button(role: .destructive) {
@@ -105,6 +107,8 @@ struct IOSTimeLogView: View {
                     }
                 }
             }
+            .scrollContentBackground(.hidden)
+            .background(ChiffresTheme.canvas)
             .searchable(text: $searchText, prompt: "Search client, project, description")
             .navigationTitle("Time Log")
             .refreshable { await appState.reloadAsync() }
@@ -168,8 +172,8 @@ private struct IOSTimeEntryRow: View {
                                 .font(.caption2.weight(.semibold))
                                 .padding(.horizontal, 6)
                                 .padding(.vertical, 1)
-                                .background(Color.green.opacity(0.15), in: Capsule())
-                                .foregroundStyle(.green)
+                                .background(ChiffresTheme.positive.opacity(0.15), in: Capsule())
+                                .foregroundStyle(ChiffresTheme.positive)
                         }
                     }
                 }

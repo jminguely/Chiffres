@@ -50,12 +50,24 @@ struct IOSSettingsView: View {
                 }
 
                 Section("About") {
-                    LabeledContent("App", value: "Chiffres Companion")
-                    Text("All receipts and changes are written atomically to inbox/ and receipts/ inside your .chiffres package in iCloud Drive, and ingested automatically by Chiffres on macOS.")
+                    HStack(spacing: 12) {
+                        ChiffresBrandMark(size: 44)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("Chiffres")
+                                .font(.headline)
+                            Text("Swiss Freelance Companion")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                    .padding(.vertical, 4)
+                    Text("All receipts, time entries, and changes are written atomically to inbox/ and receipts/ inside your .chiffres package in iCloud Drive, and ingested automatically by Chiffres on macOS.")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
             }
+            .scrollContentBackground(.hidden)
+            .background(ChiffresTheme.canvas)
             .navigationTitle("Settings")
         }
     }

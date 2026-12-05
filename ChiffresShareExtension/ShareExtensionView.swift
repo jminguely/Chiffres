@@ -52,10 +52,10 @@ struct ShareExtensionView: View {
 
                         Section {
                             Button { saveAndDismiss(status: .needsReview) } label: {
-                                Label("Save to Needs Review (1-Tap)", systemImage: "tray.and.arrow.down.fill")
+                                Label("Save to Pending (1-Tap)", systemImage: "tray.and.arrow.down.fill")
                                     .frame(maxWidth: .infinity)
                             }
-                            .buttonStyle(.bordered)
+                            .buttonStyle(.borderedProminent)
                         }
                     }
                 }
@@ -66,9 +66,7 @@ struct ShareExtensionView: View {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel", action: onCancel) }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Save") {
-                        let hasFields = !label.trimmingCharacters(in: .whitespaces).isEmpty
-                            && Decimal.parse(amountText) > 0 && originalCurrency == "CHF"
-                        saveAndDismiss(status: hasFields ? .complete : .needsReview)
+                        saveAndDismiss(status: .needsReview)
                     }
                     .fontWeight(.semibold)
                     .disabled(pdfData == nil)

@@ -33,6 +33,7 @@ struct IOSRootView: View {
                             onScanReceipt: { startCameraScan() },
                             onImportPDF: { showQuickFileImporter = true },
                             onLogTime: { showQuickTimeLog = true },
+                            onOpenTimeLog: { selectedTab = .timeLog },
                             onOpenNeedsReview: { selectedTab = .expenses },
                             onOpenInvoices: { selectedTab = .documents }
                         )
@@ -78,6 +79,7 @@ struct IOSRootView: View {
                     .transition(.move(edge: .bottom).combined(with: .opacity))
             }
         }
+        .tint(ChiffresTheme.vermilion)
         .animation(.easeInOut(duration: 0.2), value: appState.toastMessage)
         .sheet(isPresented: $showPackagePicker) {
             PackagePickerView(

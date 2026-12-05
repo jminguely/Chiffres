@@ -16,7 +16,8 @@ enum SidebarSection: String, CaseIterable, Identifiable {
     case vouchers
     case timeLog
     case clients
-    case accounting
+    case expenses
+    case grandLivre
     case layouts
     case catalog
     case settings
@@ -32,7 +33,8 @@ enum SidebarSection: String, CaseIterable, Identifiable {
         case .vouchers: return "Vouchers"
         case .timeLog: return "Time Log"
         case .clients: return "Clients & Projects"
-        case .accounting: return "Expenses & Grand Livre"
+        case .expenses: return "Expenses"
+        case .grandLivre: return "Grand Livre"
         case .layouts: return "Layouts"
         case .catalog: return "Catalog"
         case .settings: return "Settings & Migration"
@@ -48,7 +50,8 @@ enum SidebarSection: String, CaseIterable, Identifiable {
         case .vouchers: return "giftcard"
         case .timeLog: return "clock"
         case .clients: return "person.2"
-        case .accounting: return "book.pages"
+        case .expenses: return "receipt"
+        case .grandLivre: return "book.pages"
         case .layouts: return "rectangle.3.group"
         case .catalog: return "shippingbox"
         case .settings: return "gearshape"

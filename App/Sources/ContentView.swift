@@ -24,7 +24,12 @@ struct ContentView: View {
 
                 Section("Business") {
                     sidebarRow(.clients)
-                    sidebarRow(.accounting, badge: appState.needsReviewExpensesCount > 0 ? "\(appState.needsReviewExpensesCount)" : nil)
+                    sidebarRow(
+                        .expenses,
+                        badge: appState.needsReviewExpensesCount > 0 ? "\(appState.needsReviewExpensesCount)" : nil,
+                        badgeTint: appState.needsReviewExpensesCount > 0 ? ChiffresTheme.warning : nil
+                    )
+                    sidebarRow(.grandLivre)
                     sidebarRow(.layouts)
                     sidebarRow(.catalog)
                 }
@@ -92,8 +97,10 @@ struct ContentView: View {
                         TimeLogView()
                     case .clients:
                         ClientsAndProjectsView()
-                    case .accounting:
-                        AccountingAndGrandLivreView()
+                    case .expenses:
+                        ExpensesWorkspaceView()
+                    case .grandLivre:
+                        GrandLivreView()
                     case .layouts:
                         LayoutEditorView()
                     case .catalog:
@@ -118,6 +125,7 @@ struct ContentView: View {
             }
             .animation(.easeInOut(duration: 0.2), value: appState.toastMessage)
         }
+        .tint(ChiffresTheme.vermilion)
         .sheet(isPresented: $state.showMigrationSheet) {
             GrandTotalMigrationSheet()
                 .environment(appState)
@@ -148,16 +156,17 @@ struct ContentView: View {
         }
     }
 
-    private func sidebarRow(_ section: SidebarSection, badge: String? = nil) -> some View {
+    private func sidebarRow(_ section: SidebarSection, badge: String? = nil, badgeTint: Color? = nil) -> some View {
         HStack {
             Label(section.title, systemImage: section.systemImage)
             Spacer()
             if let badge {
                 Text(badge)
                     .font(.caption2.weight(.semibold).monospacedDigit())
+                    .foregroundStyle(badgeTint ?? .primary)
                     .padding(.horizontal, 6)
                     .padding(.vertical, 1)
-                    .background(Color.secondary.opacity(0.18), in: Capsule())
+                    .background((badgeTint ?? Color.secondary).opacity(0.18), in: Capsule())
             }
         }
         .tag(section)

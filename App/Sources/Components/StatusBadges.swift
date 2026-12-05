@@ -62,7 +62,7 @@ struct KPICardView: View {
     let value: String
     var subtitle: String? = nil
     var icon: String = "chart.bar"
-    var tint: Color = .accentColor
+    var tint: Color = ChiffresTheme.vermilion
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -89,11 +89,7 @@ struct KPICardView: View {
         }
         .padding(14)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(.background, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .strokeBorder(Color.primary.opacity(0.08), lineWidth: 1)
-        )
+        .chiffresCard(cornerRadius: 12)
     }
 }
 

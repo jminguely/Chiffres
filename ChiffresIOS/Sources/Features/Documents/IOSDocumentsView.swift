@@ -64,8 +64,14 @@ struct IOSDocumentsView: View {
                             ForEach(DocStatusFilter.allCases) { f in
                                 Button(f.rawValue) { statusFilter = f }
                                     .font(.caption.weight(.semibold))
-                                    .padding(.horizontal, 12).padding(.vertical, 6)
-                                    .background(statusFilter == f ? Color.accentColor : Color(.secondarySystemGroupedBackground), in: Capsule())
+                                    .padding(.horizontal, 12).padding(.vertical, 7)
+                                    .background(statusFilter == f ? ChiffresTheme.vermilion : ChiffresTheme.surface, in: Capsule())
+                                    .overlay(
+                                        Capsule().strokeBorder(
+                                            statusFilter == f ? Color.clear : ChiffresTheme.hairline,
+                                            lineWidth: 0.5
+                                        )
+                                    )
                                     .foregroundStyle(statusFilter == f ? .white : .primary)
                             }
                         }
@@ -84,10 +90,15 @@ struct IOSDocumentsView: View {
                                 VStack(alignment: .leading, spacing: 3) {
                                     Text(appState.clientName(for: doc.clientId))
                                         .font(.subheadline.weight(.semibold)).lineLimit(1)
-                                    Text([doc.number, doc.title.isEmpty ? nil : doc.title].compactMap { $0 }.joined(separator: " • "))
-                                        .font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                                    let subtitleParts = [doc.number, doc.title]
+                                        .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+                                        .filter { !$0.isEmpty }
+                                    if !subtitleParts.isEmpty {
+                                        Text(subtitleParts.joined(separator: " • "))
+                                            .font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                                    }
                                     Text(SwissFormat.date(doc.issueDate))
-                                        .font(.caption2).foregroundStyle(.tertiary)
+                                        .font(.caption2.monospacedDigit()).foregroundStyle(.tertiary)
                                 }
                                 Spacer()
                                 VStack(alignment: .trailing, spacing: 4) {
@@ -98,9 +109,12 @@ struct IOSDocumentsView: View {
                             }
                             .padding(.vertical, 2)
                         }
+                        .listRowBackground(ChiffresTheme.surface)
                     }
                 }
             }
+            .scrollContentBackground(.hidden)
+            .background(ChiffresTheme.canvas)
             .searchable(text: $searchText, prompt: "Search client, project, number")
             .navigationTitle(selectedKind == .invoice ? "Invoices" : "Estimates")
             .refreshable { await appState.reloadAsync() }

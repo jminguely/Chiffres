@@ -17,9 +17,9 @@ struct IOSExpenseRow: View {
                         Text(expense.label.isEmpty ? "Untitled Receipt" : expense.label)
                             .font(.subheadline.weight(.semibold)).foregroundStyle(.primary).lineLimit(1)
                         if expense.needsReview {
-                            Text("Review").font(.caption2.weight(.semibold)).foregroundStyle(.orange)
+                            Text("Pending").font(.caption2.weight(.semibold)).foregroundStyle(ChiffresTheme.warning)
                                 .padding(.horizontal, 6).padding(.vertical, 1)
-                                .background(Color.orange.opacity(0.14), in: Capsule())
+                                .background(ChiffresTheme.warning.opacity(0.14), in: Capsule())
                         }
                     }
                     HStack(spacing: 6) {
@@ -37,6 +37,8 @@ struct IOSExpenseRow: View {
                     }
                 }
             }
+            .contentShape(Rectangle())
         }
+        .buttonStyle(.plain)
     }
 }

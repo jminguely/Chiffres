@@ -12,6 +12,23 @@ struct DashboardView: View {
             VStack(alignment: .leading, spacing: 20) {
                 headerBar
 
+                if appState.needsReviewExpensesCount > 0 {
+                    HStack(spacing: 10) {
+                        Image(systemName: "tray.full.fill")
+                            .foregroundStyle(ChiffresTheme.warning)
+                        Text("\(appState.needsReviewExpensesCount) pending receipt\(appState.needsReviewExpensesCount == 1 ? "" : "s") from companion awaiting review.")
+                            .font(.callout.weight(.medium))
+                        Spacer()
+                        Button("Review in Expenses") {
+                            appState.selectedSection = .expenses
+                        }
+                        .controlSize(.small)
+                    }
+                    .padding(12)
+                    .background(ChiffresTheme.warning.opacity(0.10), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(ChiffresTheme.warning.opacity(0.28), lineWidth: 1))
+                }
+
                 if let dash = appState.dashboard {
                     // Row 1: Top Financial & Actionable KPI Cards
                     LazyVGrid(columns: [GridItem(.adaptive(minimum: 210), spacing: 14)], spacing: 14) {
@@ -20,28 +37,28 @@ struct DashboardView: View {
                             value: SwissFormat.amount(dash.pendingTotalCHF, currency: "CHF"),
                             subtitle: "\(dash.pendingInvoices.count) open invoice(s)",
                             icon: "clock.badge.exclamationmark",
-                            tint: .blue
+                            tint: ChiffresTheme.info
                         )
                         KPICardView(
                             title: "Overdue Invoices",
                             value: SwissFormat.amount(dash.overdueTotalCHF, currency: "CHF"),
                             subtitle: dash.overdueInvoices.isEmpty ? "All caught up" : "\(dash.overdueInvoices.count) invoice(s) past due",
                             icon: "exclamationmark.triangle.fill",
-                            tint: dash.overdueInvoices.isEmpty ? .green : .red
+                            tint: dash.overdueInvoices.isEmpty ? ChiffresTheme.positive : ChiffresTheme.critical
                         )
                         KPICardView(
-                            title: "YTD Income (\(dash.year))",
+                            title: "YTD Revenue (\(dash.year))",
                             value: SwissFormat.amount(dash.ytdIncomeCHF, currency: "CHF"),
                             subtitle: "Prev year: \(SwissFormat.amount(dash.previousYearIncomeCHF, currency: "CHF"))",
                             icon: "arrow.down.left.circle.fill",
-                            tint: .green
+                            tint: ChiffresTheme.positive
                         )
                         KPICardView(
                             title: "YTD Net Profit (\(dash.year))",
                             value: SwissFormat.amount(dash.ytdNetProfitCHF, currency: "CHF"),
                             subtitle: "Expenses: \(SwissFormat.amount(dash.ytdExpensesCHF, currency: "CHF"))",
                             icon: "chart.line.uptrend.xyaxis",
-                            tint: .purple
+                            tint: ChiffresTheme.vermilion
                         )
                         if dash.activeVouchersCount > 0 || dash.redeemedVouchersCount > 0 {
                             Button {
@@ -88,6 +105,7 @@ struct DashboardView: View {
             }
             .padding(20)
         }
+        .background(ChiffresTheme.canvas)
     }
 
     // MARK: - Header Bar
@@ -146,7 +164,7 @@ struct DashboardView: View {
                         .font(.headline)
                     Spacer()
                     HStack(spacing: 12) {
-                        Label(String(dash.year), systemImage: "circle.fill").foregroundStyle(.blue)
+                        Label(String(dash.year), systemImage: "circle.fill").foregroundStyle(ChiffresTheme.vermilion)
                         Label(String(dash.year - 1), systemImage: "circle.fill").foregroundStyle(.secondary.opacity(0.5))
                     }
                     .font(.caption)
@@ -165,7 +183,7 @@ struct DashboardView: View {
                             x: .value("Month", pt.monthLabel),
                             y: .value("Current Year", pt.currentYearCHF.doubleValue)
                         )
-                        .foregroundStyle(Color.accentColor)
+                        .foregroundStyle(ChiffresTheme.vermilion)
                         .position(by: .value("Series", "Current"))
                     }
                 }
@@ -412,8 +430,8 @@ struct DashboardView: View {
                                 }
                                 GeometryReader { geo in
                                     ZStack(alignment: .leading) {
-                                        Capsule().fill(Color.primary.opacity(0.08))
-                                        Capsule().fill(Color.accentColor.opacity(0.75))
+                                        Capsule().fill(ChiffresTheme.surfaceSubtle)
+                                        Capsule().fill(ChiffresTheme.vermilion.opacity(0.85))
                                             .frame(width: max(4, geo.size.width * CGFloat(client.sharePercent / 100.0)))
                                     }
                                 }

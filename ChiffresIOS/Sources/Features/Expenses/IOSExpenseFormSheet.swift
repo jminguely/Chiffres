@@ -36,6 +36,14 @@ struct IOSExpenseFormSheet: View {
 
     private var activeCategories: [ExpenseCategory] { appState.expenseCategories.filter { !$0.archived } }
 
+    private var canMarkReviewed: Bool {
+        !label.trimmingCharacters(in: .whitespaces).isEmpty && Decimal.parse(amountCHFText) > 0
+    }
+
+    private var isNewScan: Bool {
+        existingExpense == nil && capturedPayload != nil
+    }
+
     var body: some View {
         NavigationStack {
             Form {
@@ -46,9 +54,12 @@ struct IOSExpenseFormSheet: View {
                             Button { showFullPDFPreview = true } label: {
                                 Label("Full Screen", systemImage: "arrow.up.left.and.arrow.down.right")
                                     .font(.caption.weight(.semibold))
+                                    .foregroundStyle(.primary)
                                     .padding(.horizontal, 10).padding(.vertical, 6)
                                     .background(.ultraThickMaterial, in: Capsule())
-                            }.padding(8)
+                            }
+                            .buttonStyle(.plain)
+                            .padding(8)
                         }
                         .listRowInsets(EdgeInsets(top: 6, leading: 6, bottom: 6, trailing: 6))
 
@@ -59,7 +70,7 @@ struct IOSExpenseFormSheet: View {
                             }
                         } else if extractedFromQR {
                             Label("Auto-filled from Swiss QR-bill", systemImage: "qrcode.viewfinder")
-                                .font(.caption.weight(.medium)).foregroundStyle(.green)
+                                .font(.caption.weight(.medium)).foregroundStyle(ChiffresTheme.positive)
                         }
                     }
                 }
@@ -95,10 +106,33 @@ struct IOSExpenseFormSheet: View {
                     TextField("Reference, project, details...", text: $notes, axis: .vertical).lineLimit(2...5)
                 }
 
-                if let exp = existingExpense {
-                    Section {
+                Section {
+                    if isNewScan {
+                        Button { save(status: .complete) } label: {
+                            Label("Mark Reviewed Now", systemImage: "checkmark.circle.fill")
+                                .foregroundStyle(canMarkReviewed ? ChiffresTheme.positive : .secondary)
+                        }
+                        .disabled(!canMarkReviewed)
+                    } else if let exp = existingExpense {
+                        if exp.needsReview {
+                            Button { save(status: .complete) } label: {
+                                Label("Mark Reviewed", systemImage: "checkmark.circle.fill")
+                                    .foregroundStyle(canMarkReviewed ? ChiffresTheme.positive : .secondary)
+                            }
+                            .disabled(!canMarkReviewed)
+                        } else {
+                            Button { save(status: .needsReview) } label: {
+                                Label("Move Back to Pending", systemImage: "tray.and.arrow.down")
+                                    .foregroundStyle(ChiffresTheme.warning)
+                            }
+                        }
                         Button(role: .destructive) { appState.deleteExpense(exp); dismiss() } label: {
                             Label("Delete Expense", systemImage: "trash")
+                        }
+                    } else {
+                        Button { save(status: .needsReview) } label: {
+                            Label("Save as Pending", systemImage: "tray.and.arrow.down")
+                                .foregroundStyle(ChiffresTheme.warning)
                         }
                     }
                 }
@@ -107,11 +141,19 @@ struct IOSExpenseFormSheet: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
-                ToolbarItemGroup(placement: .confirmationAction) {
-                    Button("Later") { save(status: .needsReview) }.tint(.orange)
-                    Button("Save") { save(status: .complete) }
-                        .fontWeight(.semibold)
-                        .disabled(label.trimmingCharacters(in: .whitespaces).isEmpty || Decimal.parse(amountCHFText) <= 0)
+                ToolbarItem(placement: .confirmationAction) {
+                    if isNewScan {
+                        Button("Save Pending") { save(status: .needsReview) }
+                            .fontWeight(.semibold)
+                    } else if let exp = existingExpense {
+                        Button("Save") { save(status: exp.status) }
+                            .fontWeight(.semibold)
+                            .disabled(!exp.needsReview && !canMarkReviewed)
+                    } else {
+                        Button("Save") { save(status: .complete) }
+                            .fontWeight(.semibold)
+                            .disabled(!canMarkReviewed)
+                    }
                 }
             }
             .sheet(isPresented: $showFullPDFPreview) {

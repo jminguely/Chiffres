@@ -7,7 +7,7 @@ struct IOSExpensesView: View {
     let onScanReceipt: () -> Void
     let onImportPDF: () -> Void
 
-    @State private var filter: ExpenseFilter = .all
+    @State private var filter: ExpenseFilter = .pending
     @State private var searchText: String = ""
     @State private var editingExpense: Expense?
     @State private var showManualAdd: Bool = false
@@ -15,65 +15,130 @@ struct IOSExpensesView: View {
     @State private var photoCapturePayload: CapturedReceiptPayload?
 
     enum ExpenseFilter: String, CaseIterable, Identifiable {
-        case all = "All", needsReview = "Needs Review"
+        case pending = "Pending"
+        case recent = "Recent"
         var id: String { rawValue }
     }
 
-    private var filteredExpenses: [Expense] {
-        let cal = Calendar.current
+    private var isSearching: Bool {
+        !searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    private var pendingExpenses: [Expense] {
+        appState.expenses.filter(\.needsReview)
+    }
+
+    private var recentCutoff: Date {
+        Calendar.current.date(byAdding: .day, value: -60, to: Date()) ?? Date()
+    }
+
+    private var recentReviewedExpenses: [Expense] {
+        appState.expenses.filter { !$0.needsReview && $0.expenseDate >= recentCutoff }
+    }
+
+    private var searchResults: [Expense] {
         let q = searchText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !q.isEmpty else { return [] }
         return appState.expenses.filter { exp in
-            if filter == .needsReview && !exp.needsReview { return false }
-            if filter == .all && cal.component(.year, from: exp.expenseDate) != appState.selectedYear && !exp.needsReview { return false }
-            if !q.isEmpty {
-                let catName = appState.category(for: exp.categoryId)?.name.lowercased() ?? ""
-                return exp.label.lowercased().contains(q) || exp.notes.lowercased().contains(q) || catName.contains(q)
-            }
-            return true
+            let catName = appState.category(for: exp.categoryId)?.name.lowercased() ?? ""
+            return exp.label.lowercased().contains(q)
+                || exp.notes.lowercased().contains(q)
+                || catName.contains(q)
         }
     }
 
-    private var yearAllCount: Int {
+    private var groupedRecentByMonth: [(key: Date, title: String, items: [Expense])] {
         let cal = Calendar.current
-        return appState.expenses.filter {
-            $0.needsReview || cal.component(.year, from: $0.expenseDate) == appState.selectedYear
-        }.count
+        let grouped = Dictionary(grouping: recentReviewedExpenses) { exp -> Date in
+            let comps = cal.dateComponents([.year, .month], from: exp.expenseDate)
+            return cal.date(from: comps) ?? exp.expenseDate
+        }
+        return grouped
+            .map { (monthStart, items) in
+                let title = monthStart.formatted(.dateTime.month(.wide).year())
+                return (monthStart, title, items)
+            }
+            .sorted { $0.key > $1.key }
     }
 
     var body: some View {
         NavigationStack {
             List {
-                Section {
-                    Picker("Filter", selection: $filter) {
-                        Text("\(String(appState.selectedYear)) (\(yearAllCount))").tag(ExpenseFilter.all)
-                        Text("Needs Review (\(appState.needsReviewCount))").tag(ExpenseFilter.needsReview)
+                if !isSearching {
+                    Section {
+                        Picker("Filter", selection: $filter) {
+                            Text("Pending (\(pendingExpenses.count))").tag(ExpenseFilter.pending)
+                            Text("Recent (\(recentReviewedExpenses.count))").tag(ExpenseFilter.recent)
+                        }
+                        .pickerStyle(.segmented)
+                        .listRowBackground(Color.clear)
+                        .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0))
                     }
-                    .pickerStyle(.segmented)
-                    .listRowBackground(Color.clear)
-                    .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0))
                 }
 
-                if filteredExpenses.isEmpty {
-                    ContentUnavailableView(
-                        filter == .needsReview ? "All Caught Up" : "No Expenses",
-                        systemImage: filter == .needsReview ? "checkmark.circle" : "receipt",
-                        description: Text("Scan a receipt, import a PDF, or share a supplier invoice from Mail.")
-                    )
-                    .listRowBackground(Color.clear)
+                if isSearching {
+                    if searchResults.isEmpty {
+                        ContentUnavailableView.search(text: searchText)
+                            .listRowBackground(Color.clear)
+                    } else {
+                        Section("All History (\(searchResults.count))") {
+                            ForEach(searchResults) { exp in
+                                expenseRow(exp)
+                            }
+                        }
+                    }
+                } else if filter == .pending {
+                    if pendingExpenses.isEmpty {
+                        ContentUnavailableView(
+                            "No Pending Receipts",
+                            systemImage: "checkmark.circle",
+                            description: Text("Scanned receipts land here until reviewed on iPhone or Desktop.")
+                        )
+                        .listRowBackground(Color.clear)
+                    } else {
+                        Section {
+                            ForEach(pendingExpenses) { exp in
+                                expenseRow(exp)
+                            }
+                        } footer: {
+                            Text("Pending receipts are excluded from Net Profit and Grand Livre until marked Reviewed.")
+                        }
+                    }
                 } else {
-                    ForEach(filteredExpenses) { exp in
-                        IOSExpenseRow(expense: exp) { editingExpense = exp }
-                            .swipeActions(edge: .trailing) {
-                                Button(role: .destructive) { appState.deleteExpense(exp) } label: {
-                                    Label("Delete", systemImage: "trash")
+                    if groupedRecentByMonth.isEmpty {
+                        ContentUnavailableView(
+                            "No Recent Expenses",
+                            systemImage: "receipt",
+                            description: Text("Reviewed expenses from the last 60 days appear here. Use Search to find older history.")
+                        )
+                        .listRowBackground(Color.clear)
+                    } else {
+                        ForEach(groupedRecentByMonth, id: \.key) { group in
+                            Section(group.title) {
+                                ForEach(group.items) { exp in
+                                    expenseRow(exp)
                                 }
                             }
+                        }
+                        Section {
+                            Text("Showing the last 60 days. Use Search to browse older expenses.")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                                .listRowBackground(Color.clear)
+                        }
                     }
                 }
             }
-            .searchable(text: $searchText, prompt: "Search supplier, category, notes")
+            .scrollContentBackground(.hidden)
+            .background(ChiffresTheme.canvas)
+            .searchable(text: $searchText, prompt: "Search all expenses, categories, notes")
             .navigationTitle("Expenses")
             .refreshable { await appState.reloadAsync() }
+            .onAppear {
+                if pendingExpenses.isEmpty && !recentReviewedExpenses.isEmpty {
+                    filter = .recent
+                }
+            }
             .toolbar {
                 ToolbarItemGroup(placement: .topBarTrailing) {
                     Button(action: onScanReceipt) { Image(systemName: "doc.viewfinder") }
@@ -104,5 +169,28 @@ struct IOSExpensesView: View {
             .sheet(isPresented: $showManualAdd) { IOSExpenseFormSheet().environment(appState) }
             .sheet(item: $photoCapturePayload) { IOSExpenseFormSheet(capturedPayload: $0).environment(appState) }
         }
+    }
+
+    @ViewBuilder
+    private func expenseRow(_ exp: Expense) -> some View {
+        IOSExpenseRow(expense: exp) { editingExpense = exp }
+            .listRowBackground(ChiffresTheme.surface)
+            .swipeActions(edge: .leading, allowsFullSwipe: true) {
+                if exp.needsReview && !exp.label.trimmingCharacters(in: .whitespaces).isEmpty && exp.amountDecimal > 0 {
+                    Button {
+                        var reviewed = exp
+                        reviewed.status = .complete
+                        appState.saveExpense(reviewed)
+                    } label: {
+                        Label("Reviewed", systemImage: "checkmark.circle.fill")
+                    }
+                    .tint(ChiffresTheme.positive)
+                }
+            }
+            .swipeActions(edge: .trailing) {
+                Button(role: .destructive) { appState.deleteExpense(exp) } label: {
+                    Label("Delete", systemImage: "trash")
+                }
+            }
     }
 }

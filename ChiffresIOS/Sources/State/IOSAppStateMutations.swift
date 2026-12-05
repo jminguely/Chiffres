@@ -42,7 +42,7 @@ extension IOSAppState {
                     try CompanionInbox.writeEventWithFiles(event, files: files, toPackageAt: packageURL, filePresenter: presenter)
                 }.value
                 self.iCloudStatusLabel = IOSPackageCoordinator.iCloudStatusSummary(for: packageURL)
-                self.showToast(needsReview ? "Saved to Needs Review" : "Expense saved")
+                self.showToast(needsReview ? "Saved to Pending" : "Marked Reviewed")
                 await self.reloadAsync()
             } catch {
                 self.errorMessage = "Could not save expense: \(error.localizedDescription)"
