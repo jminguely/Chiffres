@@ -292,6 +292,7 @@ public struct VoucherLayoutConfig: Codable, Hashable, Sendable {
 
     public var showLogo: Bool
     public var logoSizeMm: Double
+    public var renderLogoInLightColor: Bool
     public var logoAssetRelPath: String?
     public var backgroundImageRelPath: String?
     public var backgroundImageOpacity: Double
@@ -316,17 +317,18 @@ public struct VoucherLayoutConfig: Codable, Hashable, Sendable {
 
     public init(
         pageFormat: VoucherPageFormat = .a5Landscape,
-        marginMm: Double = 14,
-        backgroundColorHex: String = "#FAF8F5",
-        accentColorHex: String = "#5E7164",
-        textColorHex: String = "#1D221F",
-        mutedColorHex: String = "#626B65",
-        borderStyle: VoucherBorderStyle = .doubleFrame,
+        marginMm: Double = 8,
+        backgroundColorHex: String = "#0A1926",
+        accentColorHex: String = "#2A4A5E",
+        textColorHex: String = "#FFFFFF",
+        mutedColorHex: String = "#8FA3B3",
+        borderStyle: VoucherBorderStyle = .none,
         fontFamily: String = "Georgia",
-        titleFontSizePt: Double = 24,
-        bodyFontSizePt: Double = 10.5,
+        titleFontSizePt: Double = 34,
+        bodyFontSizePt: Double = 11,
         showLogo: Bool = true,
-        logoSizeMm: Double = 15,
+        logoSizeMm: Double = 22,
+        renderLogoInLightColor: Bool = true,
         logoAssetRelPath: String? = nil,
         backgroundImageRelPath: String? = nil,
         backgroundImageOpacity: Double = 0.14,
@@ -336,14 +338,14 @@ public struct VoucherLayoutConfig: Codable, Hashable, Sendable {
         brandTitle: String = "",
         brandSubtitle: String = "",
         showRecipient: Bool = true,
-        showBuyer: Bool = true,
+        showBuyer: Bool = false,
         showValueAmount: Bool = true,
         showVoucherCode: Bool = true,
         showValidityDate: Bool = true,
         showDeliveryNote: Bool = false,
-        footerNoteFR: String = "Ce bon cadeau est valable sur rendez-vous. Merci de le présenter lors de votre visite.",
-        footerNoteEN: String = "This gift voucher is redeemable by appointment. Please present it during your visit.",
-        footerNoteDE: String = "Dieser Gutschein ist nach Terminvereinbarung einlösbar. Bitte bringen Sie ihn zu Ihrem Termin mit.",
+        footerNoteFR: String = "",
+        footerNoteEN: String = "",
+        footerNoteDE: String = "",
         footerContactOverride: String = ""
     ) {
         self.pageFormat = pageFormat
@@ -358,6 +360,7 @@ public struct VoucherLayoutConfig: Codable, Hashable, Sendable {
         self.bodyFontSizePt = bodyFontSizePt
         self.showLogo = showLogo
         self.logoSizeMm = logoSizeMm
+        self.renderLogoInLightColor = renderLogoInLightColor
         self.logoAssetRelPath = logoAssetRelPath
         self.backgroundImageRelPath = backgroundImageRelPath
         self.backgroundImageOpacity = backgroundImageOpacity
@@ -376,6 +379,42 @@ public struct VoucherLayoutConfig: Codable, Hashable, Sendable {
         self.footerNoteEN = footerNoteEN
         self.footerNoteDE = footerNoteDE
         self.footerContactOverride = footerContactOverride
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let d = VoucherLayoutConfig()
+        self.pageFormat = try c.decodeIfPresent(VoucherPageFormat.self, forKey: .pageFormat) ?? d.pageFormat
+        self.marginMm = try c.decodeIfPresent(Double.self, forKey: .marginMm) ?? d.marginMm
+        self.backgroundColorHex = try c.decodeIfPresent(String.self, forKey: .backgroundColorHex) ?? d.backgroundColorHex
+        self.accentColorHex = try c.decodeIfPresent(String.self, forKey: .accentColorHex) ?? d.accentColorHex
+        self.textColorHex = try c.decodeIfPresent(String.self, forKey: .textColorHex) ?? d.textColorHex
+        self.mutedColorHex = try c.decodeIfPresent(String.self, forKey: .mutedColorHex) ?? d.mutedColorHex
+        self.borderStyle = try c.decodeIfPresent(VoucherBorderStyle.self, forKey: .borderStyle) ?? d.borderStyle
+        self.fontFamily = try c.decodeIfPresent(String.self, forKey: .fontFamily) ?? d.fontFamily
+        self.titleFontSizePt = try c.decodeIfPresent(Double.self, forKey: .titleFontSizePt) ?? d.titleFontSizePt
+        self.bodyFontSizePt = try c.decodeIfPresent(Double.self, forKey: .bodyFontSizePt) ?? d.bodyFontSizePt
+        self.showLogo = try c.decodeIfPresent(Bool.self, forKey: .showLogo) ?? d.showLogo
+        self.logoSizeMm = try c.decodeIfPresent(Double.self, forKey: .logoSizeMm) ?? d.logoSizeMm
+        self.renderLogoInLightColor = try c.decodeIfPresent(Bool.self, forKey: .renderLogoInLightColor) ?? false
+        self.logoAssetRelPath = try c.decodeIfPresent(String.self, forKey: .logoAssetRelPath)
+        self.backgroundImageRelPath = try c.decodeIfPresent(String.self, forKey: .backgroundImageRelPath)
+        self.backgroundImageOpacity = try c.decodeIfPresent(Double.self, forKey: .backgroundImageOpacity) ?? d.backgroundImageOpacity
+        self.eyebrowFR = try c.decodeIfPresent(String.self, forKey: .eyebrowFR) ?? d.eyebrowFR
+        self.eyebrowEN = try c.decodeIfPresent(String.self, forKey: .eyebrowEN) ?? d.eyebrowEN
+        self.eyebrowDE = try c.decodeIfPresent(String.self, forKey: .eyebrowDE) ?? d.eyebrowDE
+        self.brandTitle = try c.decodeIfPresent(String.self, forKey: .brandTitle) ?? d.brandTitle
+        self.brandSubtitle = try c.decodeIfPresent(String.self, forKey: .brandSubtitle) ?? d.brandSubtitle
+        self.showRecipient = try c.decodeIfPresent(Bool.self, forKey: .showRecipient) ?? d.showRecipient
+        self.showBuyer = try c.decodeIfPresent(Bool.self, forKey: .showBuyer) ?? d.showBuyer
+        self.showValueAmount = try c.decodeIfPresent(Bool.self, forKey: .showValueAmount) ?? d.showValueAmount
+        self.showVoucherCode = try c.decodeIfPresent(Bool.self, forKey: .showVoucherCode) ?? d.showVoucherCode
+        self.showValidityDate = try c.decodeIfPresent(Bool.self, forKey: .showValidityDate) ?? d.showValidityDate
+        self.showDeliveryNote = try c.decodeIfPresent(Bool.self, forKey: .showDeliveryNote) ?? d.showDeliveryNote
+        self.footerNoteFR = try c.decodeIfPresent(String.self, forKey: .footerNoteFR) ?? d.footerNoteFR
+        self.footerNoteEN = try c.decodeIfPresent(String.self, forKey: .footerNoteEN) ?? d.footerNoteEN
+        self.footerNoteDE = try c.decodeIfPresent(String.self, forKey: .footerNoteDE) ?? d.footerNoteDE
+        self.footerContactOverride = try c.decodeIfPresent(String.self, forKey: .footerContactOverride) ?? d.footerContactOverride
     }
 
     public func eyebrow(for language: DocumentLanguage) -> String {
@@ -453,13 +492,18 @@ public enum DefaultVoucherLayouts {
             isDefault: true,
             config: VoucherLayoutConfig(
                 pageFormat: .a5Landscape,
-                marginMm: 14,
-                backgroundColorHex: "#FAF8F5",
-                accentColorHex: "#5E7164",
-                borderStyle: .doubleFrame,
+                marginMm: 8,
+                backgroundColorHex: "#0A1926",
+                accentColorHex: "#2A4A5E",
+                textColorHex: "#FFFFFF",
+                mutedColorHex: "#8FA3B3",
+                borderStyle: .none,
                 fontFamily: "Georgia",
-                titleFontSizePt: 24,
-                bodyFontSizePt: 10.5
+                titleFontSizePt: 34,
+                bodyFontSizePt: 11,
+                showLogo: true,
+                logoSizeMm: 22,
+                renderLogoInLightColor: true
             )
         )
 
@@ -469,13 +513,18 @@ public enum DefaultVoucherLayouts {
             isDefault: false,
             config: VoucherLayoutConfig(
                 pageFormat: .a4Portrait,
-                marginMm: 22,
-                backgroundColorHex: "#FFFFFF",
-                accentColorHex: "#1F2421",
-                borderStyle: .thinFrame,
-                fontFamily: "Helvetica Neue",
-                titleFontSizePt: 26,
-                bodyFontSizePt: 11.0
+                marginMm: 16,
+                backgroundColorHex: "#0A1926",
+                accentColorHex: "#2A4A5E",
+                textColorHex: "#FFFFFF",
+                mutedColorHex: "#8FA3B3",
+                borderStyle: .none,
+                fontFamily: "Georgia",
+                titleFontSizePt: 32,
+                bodyFontSizePt: 11,
+                showLogo: true,
+                logoSizeMm: 22,
+                renderLogoInLightColor: true
             )
         )
 

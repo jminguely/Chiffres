@@ -1093,7 +1093,8 @@ public final class ChiffresStore: Sendable {
                 billedDocumentId: nil,
                 billedDocumentItemId: nil,
                 createdAt: now,
-                updatedAt: now
+                updatedAt: now,
+                startMinutes: source.startMinutes
             )
             try copy.insert(db)
             return copy

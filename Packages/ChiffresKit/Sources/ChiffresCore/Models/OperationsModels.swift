@@ -135,6 +135,8 @@ public struct TimeEntry: Codable, Hashable, Sendable, Identifiable, FetchableRec
     public var billedDocumentItemId: String?
     public var createdAt: Date
     public var updatedAt: Date
+    /// Optional start time as minutes after midnight (0...1439). `nil` = not scheduled on the weekly planner.
+    public var startMinutes: Int?
 
     public init(
         id: String = UUID().uuidString,
@@ -147,8 +149,10 @@ public struct TimeEntry: Codable, Hashable, Sendable, Identifiable, FetchableRec
         billedDocumentId: String? = nil,
         billedDocumentItemId: String? = nil,
         createdAt: Date = Date(),
-        updatedAt: Date = Date()
+        updatedAt: Date = Date(),
+        startMinutes: Int? = nil
     ) {
+        self.startMinutes = startMinutes
         self.id = id
         self.clientId = clientId
         self.projectId = projectId

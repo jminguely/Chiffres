@@ -24,6 +24,11 @@ struct TimeLogView: View {
     @State private var editingEntry: TimeEntry? = nil
     @State private var showBulkEditSheet = false
 
+    // Calendar mode
+    @AppStorage("timeLog.viewMode") private var viewModeRaw: String = "list"
+    @State private var visibleMonth: Date = Calendar.current.dateInterval(of: .month, for: Date())?.start ?? Date()
+    @State private var selectedDay: Date = Date()
+
     // Bill modal
     @State private var showBillSheet = false
     @State private var billEntryIdsOverride: [String]? = nil
@@ -184,7 +189,11 @@ struct TimeLogView: View {
             Divider()
 
             // Entries List
-            if filteredEntries.isEmpty {
+            if viewModeRaw == "week" {
+                weekContent
+            } else if viewModeRaw == "calendar" {
+                calendarContent
+            } else if filteredEntries.isEmpty {
                 ContentUnavailableView(
                     hasActiveFilters ? "No Matching Time Entries" : "No Time Entries",
                     systemImage: "clock",
@@ -336,6 +345,15 @@ struct TimeLogView: View {
             let totalSecs = unbilledAll.reduce(0) { $0 + $1.durationSeconds }
             let totalCHF = unbilledAll.reduce(Decimal.zero) { $0 + $1.estimatedAmount }
             HStack(spacing: 16) {
+                Picker("View", selection: $viewModeRaw) {
+                    Image(systemName: "list.bullet").tag("list").help("List")
+                    Image(systemName: "calendar.day.timeline.left").tag("week").help("Week")
+                    Image(systemName: "calendar").tag("calendar").help("Month")
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .frame(width: 120)
+
                 VStack(alignment: .trailing) {
                     Text("Unbilled Total").font(.caption2).foregroundStyle(.secondary)
                     Text("\(SwissFormat.duration(totalSecs)) • \(SwissFormat.amount(totalCHF, currency: "CHF"))")
@@ -458,13 +476,15 @@ struct TimeLogView: View {
 
                 Spacer()
 
-                Picker("Sort", selection: $sortOrder) {
-                    ForEach(SortOrder.allCases) { order in
-                        Text(order.rawValue).tag(order)
+                if viewModeRaw == "list" {
+                    Picker("Sort", selection: $sortOrder) {
+                        ForEach(SortOrder.allCases) { order in
+                            Text(order.rawValue).tag(order)
+                        }
                     }
+                    .labelsHidden()
+                    .frame(width: 140)
                 }
-                .labelsHidden()
-                .frame(width: 140)
             }
 
             HStack(spacing: 10) {
@@ -772,7 +792,7 @@ struct TimeLogView: View {
                     .foregroundStyle(.secondary)
             }
 
-            Text("• Double-click a row to edit")
+            Text(viewModeRaw == "week" ? "• Drag to create · drag a block to move · drag its bottom edge to resize" : viewModeRaw == "calendar" ? "• Drag an entry onto a day to move it" : "• Double-click a row to edit")
                 .font(.caption)
                 .foregroundStyle(.tertiary)
 
@@ -995,5 +1015,811 @@ struct TimeLogView: View {
         } catch {
             appState.errorAlertMessage = error.localizedDescription
         }
+    }
+}
+
+// MARK: - Calendar View
+
+/// Compact "h:mm" used inside calendar cells.
+private func shortHM(_ seconds: Int) -> String {
+    let m = (seconds + 30) / 60
+    return String(format: "%d:%02d", m / 60, m % 60)
+}
+
+private var mondayCalendar: Calendar {
+    var c = Calendar.current
+    c.firstWeekday = 2
+    return c
+}
+
+struct TimeLogMonthGrid: View {
+    let month: Date
+    let selectedDay: Date
+    let entries: [TimeEntry]
+    var onSelect: (Date) -> Void
+    var onDropEntry: (String, Date) -> Void
+
+    private var cal: Calendar { mondayCalendar }
+
+    private var byDay: [Date: [TimeEntry]] {
+        Dictionary(grouping: entries) { cal.startOfDay(for: $0.workDate) }
+    }
+
+    private var weeks: [[Date]] {
+        guard let first = cal.dateInterval(of: .month, for: month)?.start,
+              let weekStart = cal.dateInterval(of: .weekOfYear, for: first)?.start,
+              let days = cal.range(of: .day, in: .month, for: first)?.count else { return [] }
+        let offset = cal.dateComponents([.day], from: weekStart, to: first).day ?? 0
+        let rows = Int(ceil(Double(offset + days) / 7))
+        return (0..<rows).map { r in
+            (0..<7).map { c in cal.date(byAdding: .day, value: r * 7 + c, to: weekStart) ?? weekStart }
+        }
+    }
+
+    private var weekdaySymbols: [String] {
+        let s = cal.shortWeekdaySymbols
+        return (0..<7).map { s[(cal.firstWeekday - 1 + $0) % 7] }
+    }
+
+    var body: some View {
+        VStack(spacing: 6) {
+            HStack(spacing: 6) {
+                ForEach(weekdaySymbols, id: \.self) { sym in
+                    Text(sym)
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity)
+                }
+                Text("Week")
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(.secondary)
+                    .frame(width: 52)
+            }
+            ForEach(weeks, id: \.first) { week in
+                HStack(spacing: 6) {
+                    ForEach(week, id: \.self) { day in dayCell(day) }
+                    weekTotal(week)
+                }
+                .frame(maxHeight: .infinity)
+            }
+        }
+    }
+
+    private func weekTotal(_ week: [Date]) -> some View {
+        let secs = week.reduce(0) { $0 + (byDay[cal.startOfDay(for: $1)] ?? []).reduce(0) { $0 + $1.durationSeconds } }
+        return Text(secs > 0 ? shortHM(secs) : "–")
+            .font(.caption.monospacedDigit())
+            .foregroundStyle(secs > 0 ? .secondary : .tertiary)
+            .frame(width: 52)
+    }
+
+    private func dayCell(_ day: Date) -> some View {
+        let dayEntries = (byDay[cal.startOfDay(for: day)] ?? [])
+        let secs = dayEntries.reduce(0) { $0 + $1.durationSeconds }
+        let inMonth = cal.isDate(day, equalTo: month, toGranularity: .month)
+        let isToday = cal.isDateInToday(day)
+        let isSelected = cal.isDate(day, inSameDayAs: selectedDay)
+        let intensity = min(1.0, Double(secs) / 3600 / 8)
+
+        return Button { onSelect(day) } label: {
+            VStack(alignment: .leading, spacing: 4) {
+                Text("\(cal.component(.day, from: day))")
+                    .font(.callout.weight(isToday ? .bold : .regular).monospacedDigit())
+                    .foregroundStyle(isToday ? Color.white : Color.primary)
+                    .frame(minWidth: 22, minHeight: 22)
+                    .background(Circle().fill(isToday ? Color.accentColor : .clear))
+                Spacer(minLength: 0)
+                if secs > 0 {
+                    Text(shortHM(secs))
+                        .font(.callout.weight(.semibold).monospacedDigit())
+                    HStack(spacing: 3) {
+                        ForEach(Array(dayEntries.prefix(5).enumerated()), id: \.offset) { _, e in
+                            Circle()
+                                .fill(e.isBilled ? Color.green : Color.accentColor)
+                                .frame(width: 5, height: 5)
+                        }
+                        if dayEntries.count > 5 {
+                            Text("+\(dayEntries.count - 5)").font(.caption2).foregroundStyle(.secondary)
+                        }
+                    }
+                }
+            }
+            .padding(8)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            .frame(minHeight: 70)
+            .background(
+                RoundedRectangle(cornerRadius: 8)
+                    .fill(secs > 0 ? Color.accentColor.opacity(0.08 + 0.22 * intensity) : Color.primary.opacity(0.03))
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 8)
+                    .strokeBorder(isSelected ? Color.accentColor : Color.clear, lineWidth: 2)
+            )
+            .opacity(inMonth ? 1 : 0.4)
+            .contentShape(RoundedRectangle(cornerRadius: 8))
+        }
+        .buttonStyle(.plain)
+        .dropDestination(for: String.self) { ids, _ in
+            guard let id = ids.first else { return false }
+            onDropEntry(id, day)
+            return true
+        }
+        .accessibilityLabel("\(SwissFormat.date(day)), \(secs > 0 ? shortHM(secs) + " hours logged" : "nothing logged")")
+    }
+}
+
+extension TimeLogView {
+    fileprivate var monthEntries: [TimeEntry] {
+        let cal = mondayCalendar
+        return filteredEntries.filter { cal.isDate($0.workDate, equalTo: visibleMonth, toGranularity: .month) }
+    }
+
+    fileprivate var selectedDayEntries: [TimeEntry] {
+        let cal = mondayCalendar
+        return filteredEntries
+            .filter { cal.isDate($0.workDate, inSameDayAs: selectedDay) }
+            .sorted { $0.createdAt < $1.createdAt }
+    }
+
+    fileprivate func shiftMonth(_ delta: Int) {
+        let cal = mondayCalendar
+        if let m = cal.date(byAdding: .month, value: delta, to: visibleMonth) {
+            visibleMonth = m
+        }
+    }
+
+    fileprivate func select(day: Date) {
+        selectedDay = day
+        workDate = day
+        let cal = mondayCalendar
+        if !cal.isDate(day, equalTo: visibleMonth, toGranularity: .month) {
+            visibleMonth = cal.dateInterval(of: .month, for: day)?.start ?? day
+        }
+    }
+
+    fileprivate func goToToday() {
+        select(day: Date())
+        visibleMonth = mondayCalendar.dateInterval(of: .month, for: Date())?.start ?? Date()
+    }
+
+    fileprivate func moveEntry(id: String, to day: Date) {
+        guard let store = appState.store,
+              let entry = appState.timeEntries.first(where: { $0.id == id }),
+              !entry.isBilled,
+              !mondayCalendar.isDate(entry.workDate, inSameDayAs: day) else { return }
+        var copy = entry
+        copy.workDate = day
+        do {
+            _ = try store.updateTimeEntry(copy, syncLinkedDraftInvoice: true)
+            appState.reloadAll()
+            appState.showToast("Moved to \(SwissFormat.date(day))")
+        } catch {
+            appState.errorAlertMessage = error.localizedDescription
+        }
+    }
+
+    var calendarContent: some View {
+        HStack(spacing: 0) {
+            VStack(alignment: .leading, spacing: 12) {
+                calendarToolbar
+                TimeLogMonthGrid(
+                    month: visibleMonth,
+                    selectedDay: selectedDay,
+                    entries: monthEntries,
+                    onSelect: { select(day: $0) },
+                    onDropEntry: { moveEntry(id: $0, to: $1) }
+                )
+            }
+            .padding(16)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+
+            Divider()
+
+            dayPanel
+                .frame(width: 340)
+        }
+    }
+
+    private var calendarToolbar: some View {
+        let secs = monthEntries.reduce(0) { $0 + $1.durationSeconds }
+        let chf = monthEntries.reduce(Decimal.zero) { $0 + $1.estimatedAmount }
+        let fmt: Date.FormatStyle = .dateTime.month(.wide).year()
+        return HStack(spacing: 10) {
+            Text(visibleMonth.formatted(fmt))
+                .font(.title3.weight(.semibold))
+            HStack(spacing: 2) {
+                Button { shiftMonth(-1) } label: { Image(systemName: "chevron.left") }
+                    .help("Previous month")
+                Button("Today") { goToToday() }
+                Button { shiftMonth(1) } label: { Image(systemName: "chevron.right") }
+                    .help("Next month")
+            }
+            .controlSize(.small)
+            Spacer()
+            Text("\(SwissFormat.duration(secs)) · \(SwissFormat.amount(chf, currency: "CHF"))")
+                .font(.callout.monospacedDigit())
+                .foregroundStyle(.secondary)
+        }
+    }
+
+    private var dayPanel: some View {
+        let entries = selectedDayEntries
+        let secs = entries.reduce(0) { $0 + $1.durationSeconds }
+        let chf = entries.reduce(Decimal.zero) { $0 + $1.estimatedAmount }
+        let unbilledIds = entries.filter { !$0.isBilled }.map(\.id)
+        let dayFmt: Date.FormatStyle = .dateTime.weekday(.wide).day().month(.wide)
+
+        return VStack(alignment: .leading, spacing: 0) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text(selectedDay.formatted(dayFmt))
+                    .font(.headline)
+                HStack {
+                    Text(entries.isEmpty ? "Nothing logged" : "\(SwissFormat.duration(secs)) · \(SwissFormat.amount(chf, currency: "CHF"))")
+                        .font(.callout.monospacedDigit())
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                    if !unbilledIds.isEmpty {
+                        Button("Select day") { selectedEntryIds.formUnion(unbilledIds) }
+                            .controlSize(.small)
+                    }
+                }
+            }
+            .padding(16)
+
+            Divider()
+
+            if entries.isEmpty {
+                ContentUnavailableView(
+                    "No entries",
+                    systemImage: "calendar.badge.plus",
+                    description: Text("Use the form above to log time on this day, or drag an entry here from another day.")
+                )
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                List {
+                    ForEach(entries) { entry in
+                        compactEntryRow(entry)
+                    }
+                }
+                .listStyle(.inset)
+            }
+        }
+        .dropDestination(for: String.self) { ids, _ in
+            guard let id = ids.first else { return false }
+            moveEntry(id: id, to: selectedDay)
+            return true
+        }
+    }
+
+    private func compactEntryRow(_ entry: TimeEntry) -> some View {
+        let linkedInvoice = entry.billedDocumentId.flatMap { documentsById[$0] }
+        let isLockedBilled = linkedInvoice?.isLocked == true
+        let pName = appState.projectName(for: entry.projectId)
+
+        return HStack(alignment: .top, spacing: 10) {
+            if !entry.isBilled {
+                Toggle("", isOn: Binding(
+                    get: { selectedEntryIds.contains(entry.id) },
+                    set: { checked in
+                        if checked { selectedEntryIds.insert(entry.id) } else { selectedEntryIds.remove(entry.id) }
+                    }
+                ))
+                .toggleStyle(.checkbox)
+                .labelsHidden()
+            } else {
+                Image(systemName: isLockedBilled ? "checkmark.circle.fill" : "doc.text.fill")
+                    .foregroundStyle(isLockedBilled ? Color.green : Color.blue)
+                    .frame(width: 16)
+                    .help(isLockedBilled ? "Billed on locked invoice \(linkedInvoice?.number ?? "")" : "Linked to draft invoice \(linkedInvoice?.number ?? "")")
+            }
+
+            VStack(alignment: .leading, spacing: 2) {
+                Text(entry.description)
+                    .font(.callout.weight(.medium))
+                    .lineLimit(3)
+                Text(pName.isEmpty ? appState.clientName(for: entry.clientId) : "\(appState.clientName(for: entry.clientId)) · \(pName)")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
+
+            Spacer(minLength: 4)
+
+            VStack(alignment: .trailing, spacing: 2) {
+                Text(SwissFormat.duration(entry.durationSeconds))
+                    .font(.callout.weight(.semibold).monospacedDigit())
+                Text(SwissFormat.amount(entry.estimatedAmount, currency: "CHF"))
+                    .font(.caption.monospacedDigit())
+                    .foregroundStyle(.secondary)
+            }
+
+            Menu {
+                entryActionsMenuItems(for: entry, linkedInvoice: linkedInvoice)
+            } label: {
+                Image(systemName: "ellipsis")
+            }
+            .menuStyle(.borderlessButton)
+            .menuIndicator(.hidden)
+            .fixedSize()
+        }
+        .padding(.vertical, 4)
+        .contentShape(Rectangle())
+        .onTapGesture(count: 2) { editingEntry = entry }
+        .contextMenu { entryActionsMenuItems(for: entry, linkedInvoice: linkedInvoice) }
+        .draggable(entry.isBilled ? "" : entry.id)
+    }
+}
+
+// MARK: - Weekly Planner
+
+/// Time-grid week view. Entries with a start time sit on the grid; entries without one wait in the
+/// "Unscheduled" strip and can be dragged onto the grid. Drag on empty space to create, drag a block to
+/// move it (time and day), drag its bottom edge to resize. Everything snaps to 15 minutes.
+struct TimeLogWeekView: View {
+    @Environment(AppState.self) private var appState
+
+    let weekStart: Date
+    let entries: [TimeEntry]
+    @Binding var selectedEntryIds: Set<String>
+    var onMove: (TimeEntry, Date, Int) -> Void
+    var onResize: (TimeEntry, Int) -> Void
+    var onCreate: (Date, Int, Int) -> Void
+    var onEdit: (TimeEntry) -> Void
+    var onSelectDay: (Date) -> Void
+    var menu: (TimeEntry) -> AnyView
+
+    private let hourHeight: CGFloat = 56
+    private let gutter: CGFloat = 48
+    private let snapMinutes = 15
+
+    private struct DragState { var id: String; var dx: CGFloat; var dy: CGFloat; var resize: Bool }
+    private struct Creating { var day: Date; var y0: CGFloat; var y1: CGFloat }
+    private struct Placed { let entry: TimeEntry; let lane: Int; let lanes: Int }
+
+    @State private var drag: DragState?
+    @State private var creating: Creating?
+
+    private var cal: Calendar { mondayCalendar }
+    private var days: [Date] { (0..<7).compactMap { cal.date(byAdding: .day, value: $0, to: weekStart) } }
+
+    // MARK: Helpers
+
+    private func entries(on day: Date) -> [TimeEntry] {
+        entries.filter { cal.isDate($0.workDate, inSameDayAs: day) }
+    }
+    private func scheduled(on day: Date) -> [TimeEntry] { entries(on: day).filter { $0.startMinutes != nil } }
+    private func unscheduled(on day: Date) -> [TimeEntry] { entries(on: day).filter { $0.startMinutes == nil } }
+
+    private func snap(_ minutes: Int) -> Int {
+        Int((Double(minutes) / Double(snapMinutes)).rounded()) * snapMinutes
+    }
+    private func minutes(forY y: CGFloat) -> Int { Int(y / hourHeight * 60) }
+    private func timeString(_ m: Int) -> String { String(format: "%02d:%02d", (m / 60) % 24, m % 60) }
+
+    private func layout(_ es: [TimeEntry]) -> [Placed] {
+        let sorted = es.sorted { ($0.startMinutes ?? 0) < ($1.startMinutes ?? 0) }
+        var result: [Placed] = []
+        var cluster: [(TimeEntry, Int)] = []
+        var laneEnds: [Int] = []
+        var clusterEnd = -1
+        func flush() {
+            let n = max(1, laneEnds.count)
+            for (e, l) in cluster { result.append(Placed(entry: e, lane: l, lanes: n)) }
+            cluster = []; laneEnds = []; clusterEnd = -1
+        }
+        for e in sorted {
+            let s = e.startMinutes ?? 0
+            let en = s + max(15, e.durationSeconds / 60)
+            if !cluster.isEmpty && s >= clusterEnd { flush() }
+            if let l = laneEnds.firstIndex(where: { $0 <= s }) {
+                laneEnds[l] = en; cluster.append((e, l))
+            } else {
+                laneEnds.append(en); cluster.append((e, laneEnds.count - 1))
+            }
+            clusterEnd = max(clusterEnd, en)
+        }
+        flush()
+        return result
+    }
+
+    private func dayTotal(_ day: Date) -> Int {
+        entries(on: day).reduce(0) { $0 + $1.durationSeconds }
+    }
+
+    private func entryColor(_ e: TimeEntry) -> Color {
+        e.isBilled ? .green : .accentColor
+    }
+
+    // MARK: Body
+
+    var body: some View {
+        GeometryReader { geo in
+            let colW = max(60, (geo.size.width - gutter) / 7)
+            VStack(spacing: 0) {
+                dayHeaders(colW: colW)
+                if days.contains(where: { !unscheduled(on: $0).isEmpty }) {
+                    unscheduledStrip(colW: colW)
+                }
+                Divider()
+                ScrollViewReader { proxy in
+                    ScrollView {
+                        ZStack(alignment: .topLeading) {
+                            hourRows
+                            HStack(spacing: 0) {
+                                Color.clear.frame(width: gutter)
+                                ForEach(Array(days.enumerated()), id: \.element) { idx, day in
+                                    dayColumn(day, index: idx, colW: colW)
+                                        .zIndex(drag.map { d in scheduled(on: day).contains { $0.id == d.id } ? 1 : 0 } ?? 0)
+                                }
+                            }
+                        }
+                    }
+                    .onAppear { scrollToWork(proxy) }
+                    .onChange(of: weekStart) { _, _ in scrollToWork(proxy) }
+                }
+            }
+        }
+    }
+
+    private func scrollToWork(_ proxy: ScrollViewProxy) {
+        let earliest = days.flatMap { scheduled(on: $0) }.compactMap(\.startMinutes).min()
+        let hour = max(0, min(18, (earliest.map { $0 / 60 - 1 }) ?? 7))
+        DispatchQueue.main.async { proxy.scrollTo(hour, anchor: .top) }
+    }
+
+    // MARK: Headers
+
+    private func dayHeaders(colW: CGFloat) -> some View {
+        HStack(spacing: 0) {
+            Color.clear.frame(width: gutter)
+            ForEach(days, id: \.self) { day in
+                let isToday = cal.isDateInToday(day)
+                let secs = dayTotal(day)
+                Button { onSelectDay(day) } label: {
+                    VStack(spacing: 3) {
+                        Text(day.formatted(.dateTime.weekday(.abbreviated)))
+                            .font(.caption.weight(.medium))
+                            .foregroundStyle(isToday ? Color.accentColor : .secondary)
+                        Text("\(cal.component(.day, from: day))")
+                            .font(.title3.weight(isToday ? .bold : .regular).monospacedDigit())
+                            .foregroundStyle(isToday ? Color.white : Color.primary)
+                            .frame(minWidth: 30, minHeight: 30)
+                            .background(Circle().fill(isToday ? Color.accentColor : .clear))
+                        Text(secs > 0 ? shortHM(secs) : " ")
+                            .font(.caption.monospacedDigit())
+                            .foregroundStyle(.secondary)
+                    }
+                    .frame(width: colW)
+                    .padding(.vertical, 6)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+            }
+        }
+    }
+
+    private func unscheduledStrip(colW: CGFloat) -> some View {
+        HStack(alignment: .top, spacing: 0) {
+            Text("No time")
+                .font(.caption2)
+                .foregroundStyle(.tertiary)
+                .frame(width: gutter, alignment: .trailing)
+                .padding(.trailing, 6)
+                .padding(.top, 4)
+            ForEach(days, id: \.self) { day in
+                VStack(spacing: 3) {
+                    ForEach(unscheduled(on: day)) { e in chip(e) }
+                }
+                .frame(width: colW)
+                .padding(.horizontal, 2)
+            }
+        }
+        .padding(.bottom, 6)
+    }
+
+    private func chip(_ e: TimeEntry) -> some View {
+        let selected = selectedEntryIds.contains(e.id)
+        return HStack(spacing: 4) {
+            Text(e.description).lineLimit(1)
+            Spacer(minLength: 2)
+            Text(shortHM(e.durationSeconds)).monospacedDigit()
+        }
+        .font(.caption2)
+        .padding(.horizontal, 6).padding(.vertical, 3)
+        .frame(maxWidth: .infinity)
+        .background(entryColor(e).opacity(selected ? 0.35 : 0.16), in: RoundedRectangle(cornerRadius: 5))
+        .overlay(RoundedRectangle(cornerRadius: 5).strokeBorder(selected ? entryColor(e) : .clear, lineWidth: 1.5))
+        .onTapGesture(count: 2) { onEdit(e) }
+        .onTapGesture { toggleSelection(e) }
+        .contextMenu { menu(e) }
+        .draggable(e.isBilled ? "" : e.id)
+        .help("\(e.description) · drag onto the grid to schedule")
+    }
+
+    private func toggleSelection(_ e: TimeEntry) {
+        guard !e.isBilled else { return }
+        if selectedEntryIds.contains(e.id) { selectedEntryIds.remove(e.id) } else { selectedEntryIds.insert(e.id) }
+    }
+
+    // MARK: Grid
+
+    private var hourRows: some View {
+        VStack(spacing: 0) {
+            ForEach(0..<24, id: \.self) { h in
+                ZStack(alignment: .topLeading) {
+                    HStack(spacing: 0) {
+                        Color.clear.frame(width: gutter)
+                        Rectangle().fill(Color.primary.opacity(0.08)).frame(height: 1)
+                    }
+                    if h > 0 {
+                        Text(String(format: "%02d:00", h))
+                            .font(.caption2.monospacedDigit())
+                            .foregroundStyle(.tertiary)
+                            .frame(width: gutter - 8, alignment: .trailing)
+                            .offset(y: -7)
+                    }
+                }
+                .frame(height: hourHeight, alignment: .top)
+                .id(h)
+            }
+        }
+    }
+
+    private func dayColumn(_ day: Date, index: Int, colW: CGFloat) -> some View {
+        let placed = layout(scheduled(on: day))
+        let isToday = cal.isDateInToday(day)
+
+        return ZStack(alignment: .topLeading) {
+            Rectangle()
+                .fill(isToday ? Color.accentColor.opacity(0.05) : Color.clear)
+            Rectangle()
+                .fill(Color.primary.opacity(0.06))
+                .frame(width: 1)
+
+            Color.clear
+                .contentShape(Rectangle())
+                .gesture(
+                    DragGesture(minimumDistance: 6)
+                        .onChanged { v in creating = Creating(day: day, y0: v.startLocation.y, y1: v.location.y) }
+                        .onEnded { v in
+                            creating = nil
+                            let a = snap(minutes(forY: min(v.startLocation.y, v.location.y)))
+                            let b = snap(minutes(forY: max(v.startLocation.y, v.location.y)))
+                            let start = max(0, min(a, 1440 - snapMinutes))
+                            onCreate(day, start, max(snapMinutes, min(b - a, 1440 - start)))
+                        }
+                )
+                .simultaneousGesture(
+                    SpatialTapGesture(count: 2).onEnded { v in
+                        let start = max(0, min(snap(minutes(forY: v.location.y) - 30), 1440 - 60))
+                        onCreate(day, start, 60)
+                    }
+                )
+
+            if let c = creating, c.day == day {
+                let a = snap(minutes(forY: min(c.y0, c.y1)))
+                let b = snap(minutes(forY: max(c.y0, c.y1)))
+                RoundedRectangle(cornerRadius: 6)
+                    .fill(Color.accentColor.opacity(0.25))
+                    .overlay(alignment: .topLeading) {
+                        Text("\(timeString(a))–\(timeString(max(b, a + snapMinutes)))")
+                            .font(.caption2.monospacedDigit()).padding(4)
+                    }
+                    .frame(width: colW - 6, height: CGFloat(max(snapMinutes, b - a)) / 60 * hourHeight)
+                    .offset(x: 3, y: CGFloat(a) / 60 * hourHeight)
+                    .allowsHitTesting(false)
+            }
+
+            ForEach(placed, id: \.entry.id) { p in
+                block(p, index: index, colW: colW)
+            }
+
+            if isToday {
+                TimelineView(.everyMinute) { ctx in
+                    let m = cal.component(.hour, from: ctx.date) * 60 + cal.component(.minute, from: ctx.date)
+                    Rectangle()
+                        .fill(Color.red)
+                        .frame(height: 1.5)
+                        .overlay(alignment: .leading) { Circle().fill(Color.red).frame(width: 7, height: 7).offset(x: -3) }
+                        .offset(y: CGFloat(m) / 60 * hourHeight)
+                }
+                .allowsHitTesting(false)
+            }
+        }
+        .frame(width: colW, height: hourHeight * 24)
+        .dropDestination(for: String.self) { ids, loc in
+            guard let id = ids.first,
+                  let e = entries.first(where: { $0.id == id }), !e.isBilled else { return false }
+            let start = max(0, min(snap(minutes(forY: loc.y)), 1440 - snapMinutes))
+            onMove(e, day, start)
+            return true
+        }
+    }
+
+    private func block(_ p: Placed, index: Int, colW: CGFloat) -> some View {
+        let e = p.entry
+        let start = e.startMinutes ?? 0
+        let d = (drag?.id == e.id) ? drag : nil
+        let moveDX = (d != nil && d!.resize == false) ? d!.dx : 0
+        let moveDY = (d != nil && d!.resize == false) ? d!.dy : 0
+        let durMin = max(snapMinutes, e.durationSeconds / 60)
+        var heightMin = min(durMin, 1440 - start)
+        if let d, d.resize {
+            heightMin = max(snapMinutes, min(snap(durMin + minutes(forY: d.dy)), 1440 - start))
+        }
+        let laneW = (colW - 6) / CGFloat(p.lanes)
+        let height = max(18, CGFloat(heightMin) / 60 * hourHeight - 2)
+        let selected = selectedEntryIds.contains(e.id)
+        let tint = entryColor(e)
+        let pName = appState.projectName(for: e.projectId)
+        let who = pName.isEmpty ? appState.clientName(for: e.clientId) : "\(appState.clientName(for: e.clientId)) · \(pName)"
+
+        var shownStart = start
+        if let d, !d.resize { shownStart = max(0, min(snap(start + minutes(forY: d.dy)), 1440 - snapMinutes)) }
+
+        return ZStack(alignment: .bottom) {
+            VStack(alignment: .leading, spacing: 1) {
+                Text(e.description)
+                    .font(.caption.weight(.semibold))
+                    .lineLimit(height > 52 ? 3 : 1)
+                if height > 34 {
+                    Text(who).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
+                }
+                if height > 48 {
+                    Text("\(timeString(shownStart))–\(timeString(shownStart + heightMin))")
+                        .font(.caption2.monospacedDigit()).foregroundStyle(.secondary)
+                }
+            }
+            .padding(.horizontal, 6).padding(.vertical, 3)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            .background(tint.opacity(selected ? 0.42 : 0.24), in: RoundedRectangle(cornerRadius: 6))
+            .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(tint.opacity(selected ? 1 : 0.5), lineWidth: selected ? 2 : 1))
+            .contentShape(RoundedRectangle(cornerRadius: 6))
+            .onTapGesture(count: 2) { onEdit(e) }
+            .onTapGesture { toggleSelection(e) }
+            .gesture(
+                DragGesture(minimumDistance: 5)
+                    .onChanged { v in drag = DragState(id: e.id, dx: v.translation.width, dy: v.translation.height, resize: false) }
+                    .onEnded { v in
+                        let dayShift = Int((v.translation.width / colW).rounded())
+                        let newIdx = max(0, min(6, index + dayShift))
+                        let newStart = max(0, min(snap(start + minutes(forY: v.translation.height)), 1440 - snapMinutes))
+                        drag = nil
+                        onMove(e, days[newIdx], newStart)
+                    },
+                including: e.isBilled ? .subviews : .all
+            )
+
+            if !e.isBilled {
+                Color.clear
+                    .frame(height: 8)
+                    .contentShape(Rectangle())
+                    .pointerStyle(.rowResize)
+                    .gesture(
+                        DragGesture(minimumDistance: 2)
+                            .onChanged { v in drag = DragState(id: e.id, dx: 0, dy: v.translation.height, resize: true) }
+                            .onEnded { v in
+                                let newDur = max(snapMinutes, min(snap(durMin + minutes(forY: v.translation.height)), 1440 - start))
+                                drag = nil
+                                onResize(e, newDur * 60)
+                            }
+                    )
+            }
+        }
+        .frame(width: laneW - 2, height: height)
+        .offset(x: 3 + laneW * CGFloat(p.lane) + moveDX, y: CGFloat(start) / 60 * hourHeight + moveDY)
+        .shadow(color: .black.opacity(d != nil ? 0.25 : 0), radius: 6, y: 3)
+        .zIndex(d != nil ? 10 : 0)
+        .contextMenu { menu(e) }
+        .help("\(e.description) · \(who)")
+    }
+}
+
+extension TimeLogView {
+    fileprivate var weekStart: Date {
+        mondayCalendar.dateInterval(of: .weekOfYear, for: selectedDay)?.start ?? selectedDay
+    }
+
+    fileprivate func shiftWeek(_ delta: Int) {
+        if let d = mondayCalendar.date(byAdding: .day, value: 7 * delta, to: selectedDay) { select(day: d) }
+    }
+
+    fileprivate func weekMove(_ entry: TimeEntry, to day: Date, start: Int) {
+        guard let store = appState.store, !entry.isBilled else { return }
+        if mondayCalendar.isDate(entry.workDate, inSameDayAs: day) && entry.startMinutes == start { return }
+        var copy = entry
+        copy.workDate = day
+        copy.startMinutes = start
+        do {
+            _ = try store.updateTimeEntry(copy, syncLinkedDraftInvoice: true)
+            appState.reloadAll()
+        } catch {
+            appState.errorAlertMessage = error.localizedDescription
+        }
+    }
+
+    fileprivate func weekResize(_ entry: TimeEntry, seconds: Int) {
+        guard let store = appState.store, !entry.isBilled, seconds != entry.durationSeconds else { return }
+        var copy = entry
+        copy.durationSeconds = seconds
+        do {
+            _ = try store.updateTimeEntry(copy, syncLinkedDraftInvoice: true)
+            appState.reloadAll()
+        } catch {
+            appState.errorAlertMessage = error.localizedDescription
+        }
+    }
+
+    fileprivate func weekCreate(day: Date, start: Int, minutes: Int) {
+        guard let store = appState.store else { return }
+        guard !selectedClientId.isEmpty else {
+            appState.showToast("Pick a client in the form above first")
+            return
+        }
+        let desc = descriptionText.trimmingCharacters(in: .whitespacesAndNewlines)
+        let entry = TimeEntry(
+            clientId: selectedClientId,
+            projectId: selectedProjectId,
+            workDate: day,
+            durationSeconds: minutes * 60,
+            hourlyRate: quickAddRateDecimal,
+            description: desc.isEmpty ? "Work session" : desc,
+            startMinutes: start
+        )
+        do {
+            try store.saveTimeEntry(entry)
+            descriptionText = ""
+            appState.reloadAll()
+            editingEntry = entry
+        } catch {
+            appState.errorAlertMessage = error.localizedDescription
+        }
+    }
+
+    fileprivate var weekEntries: [TimeEntry] {
+        let end = mondayCalendar.date(byAdding: .day, value: 7, to: weekStart) ?? weekStart
+        return filteredEntries.filter { $0.workDate >= weekStart && $0.workDate < end }
+    }
+
+    var weekContent: some View {
+        let es = weekEntries
+        let secs = es.reduce(0) { $0 + $1.durationSeconds }
+        let chf = es.reduce(Decimal.zero) { $0 + $1.estimatedAmount }
+        let end = mondayCalendar.date(byAdding: .day, value: 6, to: weekStart) ?? weekStart
+        let week = mondayCalendar.component(.weekOfYear, from: weekStart)
+        let range = "\(weekStart.formatted(.dateTime.day().month(.abbreviated))) – \(end.formatted(.dateTime.day().month(.abbreviated).year()))"
+
+        return VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 10) {
+                Text(range).font(.title3.weight(.semibold))
+                Text("Week \(week)").font(.callout).foregroundStyle(.secondary)
+                HStack(spacing: 2) {
+                    Button { shiftWeek(-1) } label: { Image(systemName: "chevron.left") }
+                        .help("Previous week")
+                    Button("Today") { goToToday() }
+                    Button { shiftWeek(1) } label: { Image(systemName: "chevron.right") }
+                        .help("Next week")
+                }
+                .controlSize(.small)
+                Spacer()
+                Text("\(SwissFormat.duration(secs)) · \(SwissFormat.amount(chf, currency: "CHF"))")
+                    .font(.callout.monospacedDigit())
+                    .foregroundStyle(.secondary)
+            }
+            TimeLogWeekView(
+                weekStart: weekStart,
+                entries: es,
+                selectedEntryIds: $selectedEntryIds,
+                onMove: { weekMove($0, to: $1, start: $2) },
+                onResize: { weekResize($0, seconds: $1) },
+                onCreate: { weekCreate(day: $0, start: $1, minutes: $2) },
+                onEdit: { editingEntry = $0 },
+                onSelectDay: { select(day: $0) },
+                menu: { e in
+                    AnyView(entryActionsMenuItems(for: e, linkedInvoice: e.billedDocumentId.flatMap { documentsById[$0] }))
+                }
+            )
+        }
+        .padding(16)
     }
 }

@@ -12,6 +12,7 @@ struct VouchersView: View {
     @State private var draft: Voucher?
     @State private var showPDFPreview = true
     @State private var previewPDFData: Data?
+    @State private var showSettings = false
 
     enum VoucherFilter: String, CaseIterable, Identifiable {
         case all = "All"
@@ -356,7 +357,7 @@ struct VouchersView: View {
     private var detailFormScroll: some View {
         ScrollView {
             if let v = draft {
-                VStack(alignment: .leading, spacing: 16) {
+                VStack(alignment: .leading, spacing: 24) {
                     if v.hasAmountDiscrepancy {
                         HStack(spacing: 10) {
                             Image(systemName: "exclamationmark.triangle.fill")
@@ -373,73 +374,135 @@ struct VouchersView: View {
                         .background(Color.orange.opacity(0.1), in: RoundedRectangle(cornerRadius: 8))
                     }
 
-                    GroupBox("Voucher Details") {
-                        Grid(alignment: .leading, horizontalSpacing: 14, verticalSpacing: 10) {
-                            GridRow {
-                                LabeledContent("Code") {
-                                    TextField("BC-2026-0001", text: binding(\.code))
+                    EditorSection("Voucher") {
+                        HStack(alignment: .top, spacing: 12) {
+                            EditorField("Type") {
+                                Picker("", selection: binding(\.voucherType)) {
+                                    ForEach(VoucherType.allCases) { t in Text(t.displayName).tag(t) }
+                                }
+                                .labelsHidden()
+                            }
+                            EditorField("Value (CHF)") {
+                                TextField("100.00", text: binding(\.voucherValueCHF))
+                                    .textFieldStyle(.roundedBorder)
+                                    .multilineTextAlignment(.trailing)
+                            }
+                        }
+                        if v.voucherType == .service {
+                            HStack(alignment: .top, spacing: 12) {
+                                EditorField("Service") {
+                                    TextField("e.g. Massage sur-mesure", text: binding(\.serviceName))
                                         .textFieldStyle(.roundedBorder)
                                 }
-                                LabeledContent("Status") {
+                                EditorField("Service ID") {
+                                    TextField("optional slug", text: binding(\.serviceId))
+                                        .textFieldStyle(.roundedBorder)
+                                }
+                            }
+                        }
+                        HStack(alignment: .top, spacing: 12) {
+                            EditorField("Purchased") {
+                                DatePicker("", selection: binding(\.purchaseDate), displayedComponents: .date)
+                                    .labelsHidden().fixedSize()
+                            }
+                            EditorField("Valid until") {
+                                DatePicker("", selection: Binding(
+                                    get: { draft?.validUntil ?? Calendar.current.date(byAdding: .year, value: 1, to: v.purchaseDate) ?? v.purchaseDate },
+                                    set: { draft?.validUntil = $0 }
+                                ), displayedComponents: .date)
+                                .labelsHidden().fixedSize()
+                            }
+                        }
+                    }
+
+                    EditorSection("People") {
+                        HStack(alignment: .top, spacing: 12) {
+                            EditorField("For (recipient)") {
+                                TextField("Optional recipient name", text: binding(\.recipientName))
+                                    .textFieldStyle(.roundedBorder)
+                            }
+                            EditorField("Bought by") {
+                                TextField("Marie Dupont", text: binding(\.buyerName))
+                                    .textFieldStyle(.roundedBorder)
+                            }
+                        }
+                        EditorField("Buyer email") {
+                            TextField("marie@example.ch", text: binding(\.buyerEmail))
+                                .textFieldStyle(.roundedBorder)
+                        }
+                    }
+
+                    EditorSection("Payment") {
+                        HStack(alignment: .top, spacing: 12) {
+                            EditorField("Shipping fee (CHF)") {
+                                TextField("0", text: binding(\.shippingFeeCHF))
+                                    .textFieldStyle(.roundedBorder)
+                                    .multilineTextAlignment(.trailing)
+                            }
+                            EditorField("Total paid (CHF)") {
+                                TextField("100.00", text: binding(\.amountPaidCHF))
+                                    .textFieldStyle(.roundedBorder)
+                                    .multilineTextAlignment(.trailing)
+                            }
+                        }
+                        Toggle("Payment received", isOn: binding(\.isPaid))
+                            .toggleStyle(.switch)
+                            .controlSize(.small)
+                    }
+
+                    EditorSection("Redemption & notes") {
+                        HStack {
+                            Toggle("Redeemed", isOn: Binding(
+                                get: { draft?.isUsed ?? false },
+                                set: { isNowUsed in
+                                    draft?.status = isNowUsed ? .redeemed : .issued
+                                    draft?.redeemedAt = isNowUsed ? (draft?.redeemedAt ?? Date()) : nil
+                                }
+                            ))
+                            .toggleStyle(.switch)
+                            .controlSize(.small)
+                            Spacer()
+                            if v.isUsed {
+                                DatePicker("on", selection: Binding(
+                                    get: { draft?.redeemedAt ?? Date() },
+                                    set: { draft?.redeemedAt = $0 }
+                                ), displayedComponents: .date)
+                                .fixedSize()
+                            }
+                        }
+                        TextField("Redemption note (e.g. used during a 60 min session)", text: binding(\.redemptionNotes))
+                            .textFieldStyle(.roundedBorder)
+                        EditorField("Internal notes") {
+                            TextEditor(text: binding(\.notes))
+                                .font(.callout)
+                                .scrollContentBackground(.hidden)
+                                .padding(4)
+                                .frame(minHeight: 54, maxHeight: 100)
+                                .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 6))
+                        }
+                    }
+
+                    DisclosureGroup(isExpanded: $showSettings) {
+                        VStack(alignment: .leading, spacing: 12) {
+                            HStack(alignment: .top, spacing: 12) {
+                                EditorField("Code") {
+                                    TextField("BC-2026-0001", text: binding(\.code)).textFieldStyle(.roundedBorder)
+                                }
+                                EditorField("Status") {
                                     Picker("", selection: binding(\.status)) {
-                                        ForEach(VoucherStatus.allCases) { st in
-                                            Text(st.displayName).tag(st)
-                                        }
+                                        ForEach(VoucherStatus.allCases) { st in Text(st.displayName).tag(st) }
                                     }
                                     .labelsHidden()
                                 }
                             }
-                            GridRow {
-                                LabeledContent("Type") {
-                                    Picker("", selection: binding(\.voucherType)) {
-                                        ForEach(VoucherType.allCases) { t in
-                                            Text(t.displayName).tag(t)
-                                        }
-                                    }
-                                    .labelsHidden()
-                                }
-                                LabeledContent("Delivery") {
+                            HStack(alignment: .top, spacing: 12) {
+                                EditorField("Delivery") {
                                     Picker("", selection: binding(\.deliveryType)) {
-                                        ForEach(VoucherDeliveryType.allCases) { d in
-                                            Text(d.displayName).tag(d)
-                                        }
+                                        ForEach(VoucherDeliveryType.allCases) { d in Text(d.displayName).tag(d) }
                                     }
                                     .labelsHidden()
                                 }
-                            }
-                            if v.voucherType == .service {
-                                GridRow {
-                                    LabeledContent("Service Name") {
-                                        TextField("e.g. Massage sur-mesure", text: binding(\.serviceName))
-                                            .textFieldStyle(.roundedBorder)
-                                    }
-                                    LabeledContent("Service ID") {
-                                        TextField("optional slug", text: binding(\.serviceId))
-                                            .textFieldStyle(.roundedBorder)
-                                    }
-                                }
-                            }
-                            GridRow {
-                                LabeledContent("Voucher Value (CHF)") {
-                                    TextField("100.00", text: binding(\.voucherValueCHF))
-                                        .textFieldStyle(.roundedBorder)
-                                }
-                                LabeledContent("Shipping Fee (CHF)") {
-                                    TextField("0", text: binding(\.shippingFeeCHF))
-                                        .textFieldStyle(.roundedBorder)
-                                }
-                            }
-                            GridRow {
-                                LabeledContent("Total Paid (CHF)") {
-                                    TextField("100.00", text: binding(\.amountPaidCHF))
-                                        .textFieldStyle(.roundedBorder)
-                                }
-                                LabeledContent("Paid") {
-                                    Toggle("Payment received", isOn: binding(\.isPaid))
-                                }
-                            }
-                            GridRow {
-                                LabeledContent("Layout") {
+                                EditorField("Layout") {
                                     Picker("", selection: binding(\.layoutId)) {
                                         ForEach(appState.voucherLayouts.filter { !$0.archived }) { l in
                                             Text(l.name).tag(Optional(l.id))
@@ -447,89 +510,26 @@ struct VouchersView: View {
                                     }
                                     .labelsHidden()
                                 }
-                                LabeledContent("Language") {
+                                EditorField("Language") {
                                     Picker("", selection: binding(\.language)) {
-                                        ForEach(DocumentLanguage.allCases) { lang in
-                                            Text(lang.displayName).tag(lang)
-                                        }
+                                        ForEach(DocumentLanguage.allCases) { lang in Text(lang.displayName).tag(lang) }
                                     }
                                     .labelsHidden()
                                 }
                             }
-                            GridRow {
-                                LabeledContent("Purchase Date") {
-                                    DatePicker("", selection: binding(\.purchaseDate), displayedComponents: .date)
-                                        .labelsHidden()
-                                }
-                                LabeledContent("Valid Until") {
-                                    DatePicker("", selection: Binding(
-                                        get: { draft?.validUntil ?? Calendar.current.date(byAdding: .year, value: 1, to: v.purchaseDate) ?? v.purchaseDate },
-                                        set: { draft?.validUntil = $0 }
-                                    ), displayedComponents: .date)
-                                    .labelsHidden()
-                                }
-                            }
                         }
-                        .padding(6)
-                    }
-
-                    GroupBox("Buyer & Recipient") {
-                        Grid(alignment: .leading, horizontalSpacing: 14, verticalSpacing: 10) {
-                            GridRow {
-                                LabeledContent("Recipient (Destinataire)") {
-                                    TextField("Optional recipient name", text: binding(\.recipientName))
-                                        .textFieldStyle(.roundedBorder)
-                                }
-                                LabeledContent("Buyer Name") {
-                                    TextField("Marie Dupont", text: binding(\.buyerName))
-                                        .textFieldStyle(.roundedBorder)
-                                }
+                        .padding(.top, 10)
+                    } label: {
+                        HStack(spacing: 8) {
+                            Text("Voucher settings").font(.subheadline.weight(.semibold)).foregroundStyle(.secondary)
+                            if !showSettings {
+                                Text("\(v.deliveryType.displayName) · \(v.language.displayName)")
+                                    .font(.caption).foregroundStyle(.secondary).lineLimit(1)
                             }
-                            GridRow {
-                                LabeledContent("Buyer Email") {
-                                    TextField("marie@example.ch", text: binding(\.buyerEmail))
-                                        .textFieldStyle(.roundedBorder)
-                                }
-                                Spacer()
-                            }
+                            Spacer(minLength: 0)
                         }
-                        .padding(6)
-                    }
-
-                    GroupBox("Redemption & Notes") {
-                        VStack(alignment: .leading, spacing: 10) {
-                            HStack {
-                                Toggle("Voucher has been used (Redeemed)", isOn: Binding(
-                                    get: { draft?.isUsed ?? false },
-                                    set: { isNowUsed in
-                                        draft?.status = isNowUsed ? .redeemed : .issued
-                                        draft?.redeemedAt = isNowUsed ? (draft?.redeemedAt ?? Date()) : nil
-                                    }
-                                ))
-                                Spacer()
-                                if v.isUsed {
-                                    DatePicker("Used on", selection: Binding(
-                                        get: { draft?.redeemedAt ?? Date() },
-                                        set: { draft?.redeemedAt = $0 }
-                                    ), displayedComponents: .date)
-                                    .fixedSize()
-                                }
-                            }
-
-                            TextField("Redemption note (e.g. Redeemed during 60 min session)", text: binding(\.redemptionNotes))
-                                .textFieldStyle(.roundedBorder)
-
-                            VStack(alignment: .leading, spacing: 4) {
-                                Text("Internal Notes")
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
-                                TextEditor(text: binding(\.notes))
-                                    .font(.callout)
-                                    .frame(minHeight: 54, maxHeight: 100)
-                                    .border(Color.secondary.opacity(0.2))
-                            }
-                        }
-                        .padding(6)
+                        .contentShape(Rectangle())
+                        .onTapGesture { withAnimation(.easeOut(duration: 0.2)) { showSettings.toggle() } }
                     }
 
                     if v.source == .stripe || v.stripePaymentIntentId != nil {
@@ -573,7 +573,7 @@ struct VouchersView: View {
                         }
                     }
                 }
-                .padding(16)
+                .padding(20)
             }
         }
     }

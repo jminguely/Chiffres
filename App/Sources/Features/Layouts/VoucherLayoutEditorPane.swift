@@ -142,7 +142,7 @@ struct VoucherLayoutEditorPane: View {
                     }
                     HStack {
                         Text("Margin")
-                        Slider(value: $draftConfig.marginMm, in: 6...30, step: 1)
+                        Slider(value: $draftConfig.marginMm, in: 0...30, step: 1)
                         Text("\(Int(draftConfig.marginMm)) mm").monospacedDigit().frame(width: 46)
                     }
                     Toggle("Set as default voucher layout", isOn: $draftLayout.isDefault)
@@ -162,7 +162,7 @@ struct VoucherLayoutEditorPane: View {
                     }
                     HStack {
                         Text("Title Size")
-                        Slider(value: $draftConfig.titleFontSizePt, in: 16...36, step: 1)
+                        Slider(value: $draftConfig.titleFontSizePt, in: 18...44, step: 1)
                         Text("\(Int(draftConfig.titleFontSizePt)) pt").monospacedDigit().frame(width: 44)
                     }
                     HStack {
@@ -192,10 +192,10 @@ struct VoucherLayoutEditorPane: View {
 
                     HStack(spacing: 8) {
                         Text("Presets:").font(.caption).foregroundStyle(.secondary)
-                        palettePreset("Sage Linen", bg: "#FAF8F5", accent: "#5E7164", text: "#1D221F")
-                        palettePreset("Swiss Minimal", bg: "#FFFFFF", accent: "#111111", text: "#111111")
-                        palettePreset("Warm Sand", bg: "#FBF7F0", accent: "#9A6B4C", text: "#2A211B")
-                        palettePreset("Midnight", bg: "#1B2028", accent: "#D4B483", text: "#F5F2EB")
+                        palettePreset("Deep Navy", bg: "#0A1926", accent: "#2A4A5E", text: "#FFFFFF", muted: "#8FA3B3", isDark: true)
+                        palettePreset("Midnight", bg: "#1B2028", accent: "#D4B483", text: "#F5F2EB", muted: "#A8B0BC", isDark: true)
+                        palettePreset("Sage Linen", bg: "#FAF8F5", accent: "#5E7164", text: "#1D221F", muted: "#626B65", isDark: false)
+                        palettePreset("Swiss Minimal", bg: "#FFFFFF", accent: "#111111", text: "#111111", muted: "#666666", isDark: false)
                     }
                 }
                 .padding(6)
@@ -203,12 +203,13 @@ struct VoucherLayoutEditorPane: View {
         }
     }
 
-    private func palettePreset(_ name: String, bg: String, accent: String, text: String) -> some View {
+    private func palettePreset(_ name: String, bg: String, accent: String, text: String, muted: String, isDark: Bool) -> some View {
         Button(name) {
             draftConfig.backgroundColorHex = bg
             draftConfig.accentColorHex = accent
             draftConfig.textColorHex = text
-            draftConfig.mutedColorHex = (bg == "#1B2028") ? "#A8B0BC" : "#626B65"
+            draftConfig.mutedColorHex = muted
+            draftConfig.renderLogoInLightColor = isDark
         }
         .controlSize(.mini)
     }
@@ -232,9 +233,11 @@ struct VoucherLayoutEditorPane: View {
             GroupBox("Logo & Background Image") {
                 VStack(alignment: .leading, spacing: 10) {
                     Toggle("Show Logo", isOn: $draftConfig.showLogo)
+                    Toggle("Render logo in light/white (for dark cards)", isOn: $draftConfig.renderLogoInLightColor)
+                        .disabled(!draftConfig.showLogo)
                     HStack {
                         Text("Logo Size")
-                        Slider(value: $draftConfig.logoSizeMm, in: 8...32, step: 1)
+                        Slider(value: $draftConfig.logoSizeMm, in: 8...40, step: 1)
                         Text("\(Int(draftConfig.logoSizeMm)) mm").monospacedDigit().frame(width: 46)
                     }
                     HStack {
@@ -350,9 +353,9 @@ struct VoucherLayoutEditorPane: View {
             serviceName: "Massage sur-mesure (60 min)",
             serviceOriginalPriceCHF: 120,
             serviceVoucherPriceCHF: 96,
-            voucherValueCHF: previewSampleType == .service ? 96 : 100,
+            voucherValueCHF: previewSampleType == .service ? 96 : 200,
             shippingFeeCHF: 0,
-            amountPaidCHF: previewSampleType == .service ? 96 : 100,
+            amountPaidCHF: previewSampleType == .service ? 96 : 200,
             purchaseDate: now,
             validUntil: valid,
             language: previewLanguage

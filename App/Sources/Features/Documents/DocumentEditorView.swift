@@ -2,6 +2,46 @@ import SwiftUI
 import ChiffresCore
 import ChiffresPDF
 
+/// Shared editor building blocks (documents + vouchers).
+struct EditorSection<Content: View>: View {
+    let title: LocalizedStringKey
+    @ViewBuilder var content: Content
+
+    init(_ title: LocalizedStringKey, @ViewBuilder content: () -> Content) {
+        self.title = title
+        self.content = content()
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(title)
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(.secondary)
+            VStack(alignment: .leading, spacing: 14) { content }
+                .padding(14)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 10))
+        }
+    }
+}
+
+struct EditorField<Content: View>: View {
+    let label: LocalizedStringKey
+    @ViewBuilder var content: Content
+
+    init(_ label: LocalizedStringKey, @ViewBuilder content: () -> Content) {
+        self.label = label
+        self.content = content()
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(label).font(.caption).foregroundStyle(.secondary)
+            content.frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+}
+
 struct DocumentEditorView: View {
     @Environment(AppState.self) private var appState
 
@@ -32,6 +72,7 @@ struct DocumentEditorView: View {
     @State private var showUnlockAlert = false
     @State private var unlockReason = ""
     @State private var showCatalogPicker = false
+    @State private var showSettings = false
 
     enum BottomTab: String, CaseIterable, Identifiable {
         case none = "Hide"
@@ -101,7 +142,7 @@ struct DocumentEditorView: View {
 
     private var editorMainScroll: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 16) {
+            VStack(alignment: .leading, spacing: 24) {
                 if doc.isLocked {
                     HStack(spacing: 10) {
                         Image(systemName: "lock.fill").foregroundStyle(.orange)
@@ -123,7 +164,7 @@ struct DocumentEditorView: View {
                 // Bottom contextual drawer (Payments / Audit / Related)
                 bottomInfoSection
             }
-            .padding(16)
+            .padding(20)
         }
     }
 
@@ -247,127 +288,132 @@ struct DocumentEditorView: View {
 
     // MARK: - Metadata Section
 
+    private func field<C: View>(_ label: LocalizedStringKey, @ViewBuilder content: () -> C) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(label).font(.caption).foregroundStyle(.secondary)
+            content().frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+
+    private var settingsSummary: String {
+        var parts = [doc.currencyCode, doc.language.displayName, "\(doc.paymentDays)d"]
+        if let l = matchingLayouts.first(where: { $0.id == doc.layoutId }) { parts.insert(l.name, at: 0) }
+        return parts.joined(separator: " · ")
+    }
+
     private var metadataSection: some View {
-        GroupBox("Details") {
-            Grid(alignment: .leading, horizontalSpacing: 14, verticalSpacing: 10) {
-                GridRow {
-                    LabeledContent("Number") {
-                        TextField("00001", text: $doc.number).textFieldStyle(.roundedBorder)
+        VStack(alignment: .leading, spacing: 24) {
+          EditorSection("Client") {
+            HStack(alignment: .top, spacing: 12) {
+                field("Client") {
+                    Picker("", selection: $doc.clientId) {
+                        Text("— Select Client —").tag(String?.none)
+                        ForEach(appState.clients.filter { !$0.archived || $0.id == doc.clientId }) { c in
+                            Text(c.displayName).tag(Optional(c.id))
+                        }
                     }
-                    LabeledContent("Title / Lead") {
-                        TextField("Project or billing period...", text: $doc.title).textFieldStyle(.roundedBorder)
-                    }
+                    .labelsHidden()
                 }
-                GridRow {
-                    LabeledContent("Client") {
-                        Picker("", selection: $doc.clientId) {
-                            Text("— Select Client —").tag(String?.none)
-                            ForEach(appState.clients.filter { !$0.archived || $0.id == doc.clientId }) { c in
-                                Text(c.displayName).tag(Optional(c.id))
-                            }
-                        }
-                        .labelsHidden()
-                    }
-                    LabeledContent("Project") {
-                        Picker("", selection: $doc.projectId) {
-                            Text("— None —").tag(String?.none)
-                            ForEach(filteredProjects) { p in
-                                Text(p.name).tag(Optional(p.id))
-                            }
-                        }
-                        .labelsHidden()
-                    }
-                }
-                GridRow {
-                    LabeledContent("Layout") {
-                        Picker("", selection: $doc.layoutId) {
-                            ForEach(matchingLayouts) { l in
-                                Text(l.name).tag(Optional(l.id))
-                            }
-                        }
-                        .labelsHidden()
-                    }
-                    LabeledContent("Language") {
-                        Picker("", selection: $doc.language) {
-                            ForEach(DocumentLanguage.allCases) { lang in
-                                Text(lang.displayName).tag(lang)
-                            }
-                        }
-                        .labelsHidden()
-                    }
-                }
-                GridRow {
-                    LabeledContent("Issue Date") {
-                        DatePicker("", selection: $doc.issueDate, displayedComponents: .date).labelsHidden()
-                    }
-                    LabeledContent("Due / Valid Until") {
-                        DatePicker("", selection: Binding(
-                            get: { doc.dueDate ?? Calendar.current.date(byAdding: .day, value: doc.paymentDays, to: doc.issueDate) ?? doc.issueDate },
-                            set: { doc.dueDate = $0 }
-                        ), displayedComponents: .date).labelsHidden()
-                    }
-                }
-                GridRow {
-                    LabeledContent("Currency") {
-                        HStack(spacing: 6) {
-                            Picker("", selection: $doc.currencyCode) {
-                                ForEach(appState.currencies) { cur in
-                                    Text(cur.code).tag(cur.code)
-                                }
-                            }
-                            .labelsHidden()
-                            .frame(width: 82)
-                            if doc.currencyCode != "CHF" {
-                                Text("Rate:")
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
-                                TextField("0.95", text: $doc.exchangeRateToCHF)
-                                    .textFieldStyle(.roundedBorder)
-                                    .frame(width: 68)
-                            }
+                field("Project") {
+                    Picker("", selection: $doc.projectId) {
+                        Text("— None —").tag(String?.none)
+                        ForEach(filteredProjects) { p in
+                            Text(p.name).tag(Optional(p.id))
                         }
                     }
-                    LabeledContent("Payment Terms") {
-                        HStack(spacing: 6) {
-                            Stepper("\(doc.paymentDays)d", value: $doc.paymentDays, in: 0...180)
-                                .fixedSize()
-                            if doc.kind == .invoice {
-                                Picker("", selection: $doc.paymentMethodId) {
-                                    Text("Default Bank").tag(String?.none)
-                                    ForEach(appState.paymentMethods) { pm in
-                                        Text(pm.name).tag(Optional(pm.id))
-                                    }
-                                }
-                                .labelsHidden()
-                            }
-                        }
-                    }
-                }
-                GridRow {
-                    LabeledContent("Swiss VAT (TVA)") {
-                        HStack(spacing: 8) {
-                            Toggle("Apply VAT", isOn: $doc.vatEnabled)
-                            if doc.vatEnabled {
-                                Picker("", selection: $doc.vatRate) {
-                                    Text("8.1% (Standard)").tag("8.1")
-                                    Text("2.6% (Reduced)").tag("2.6")
-                                    Text("3.8% (Lodging)").tag("3.8")
-                                }
-                                .labelsHidden()
-                                .frame(width: 140)
-                            }
-                        }
-                    }
-                    LabeledContent("Doc Discount %") {
-                        TextField("0", text: $doc.documentDiscountPercent)
-                            .textFieldStyle(.roundedBorder)
-                            .frame(width: 72)
-                    }
+                    .labelsHidden()
                 }
             }
-            .padding(6)
-            .disabled(doc.isLocked)
+            field("Title / Lead") {
+                TextField("Project or billing period...", text: $doc.title)
+                    .textFieldStyle(.roundedBorder)
+            }
+
+          }
+          EditorSection("Dates & terms") {
+            HStack(alignment: .top, spacing: 12) {
+                field("Issue Date") {
+                    DatePicker("", selection: $doc.issueDate, displayedComponents: .date).labelsHidden().fixedSize()
+                }
+                field(doc.kind == .estimate ? "Valid Until" : "Due Date") {
+                    DatePicker("", selection: Binding(
+                        get: { doc.dueDate ?? Calendar.current.date(byAdding: .day, value: doc.paymentDays, to: doc.issueDate) ?? doc.issueDate },
+                        set: { doc.dueDate = $0 }
+                    ), displayedComponents: .date).labelsHidden().fixedSize()
+                }
+            }
+
+            // Rarely changed
+            DisclosureGroup(isExpanded: $showSettings) {
+                Grid(alignment: .topLeading, horizontalSpacing: 12, verticalSpacing: 12) {
+                    GridRow {
+                        field("Number") {
+                            TextField("00001", text: $doc.number).textFieldStyle(.roundedBorder)
+                        }
+                        field("Layout") {
+                            Picker("", selection: $doc.layoutId) {
+                                ForEach(matchingLayouts) { l in Text(l.name).tag(Optional(l.id)) }
+                            }
+                            .labelsHidden()
+                        }
+                    }
+                    GridRow {
+                        field("Language") {
+                            Picker("", selection: $doc.language) {
+                                ForEach(DocumentLanguage.allCases) { lang in Text(lang.displayName).tag(lang) }
+                            }
+                            .labelsHidden()
+                        }
+                        field("Currency") {
+                            HStack(spacing: 6) {
+                                Picker("", selection: $doc.currencyCode) {
+                                    ForEach(appState.currencies) { cur in Text(cur.code).tag(cur.code) }
+                                }
+                                .labelsHidden()
+                                if doc.currencyCode != "CHF" {
+                                    TextField("Rate", text: $doc.exchangeRateToCHF)
+                                        .textFieldStyle(.roundedBorder)
+                                        .frame(width: 68)
+                                        .help("Exchange rate to CHF")
+                                }
+                            }
+                        }
+                    }
+                    GridRow {
+                        field("Payment Terms") {
+                            Stepper("\(doc.paymentDays) days", value: $doc.paymentDays, in: 0...180)
+                        }
+                        if doc.kind == .invoice {
+                            field("Pay To") {
+                                Picker("", selection: $doc.paymentMethodId) {
+                                    Text("Default Bank").tag(String?.none)
+                                    ForEach(appState.paymentMethods) { pm in Text(pm.name).tag(Optional(pm.id)) }
+                                }
+                                .labelsHidden()
+                            }
+                        } else {
+                            Color.clear.frame(height: 0)
+                        }
+                    }
+                }
+                .padding(.top, 10)
+            } label: {
+                HStack(spacing: 8) {
+                    Text("Document settings").font(.subheadline.weight(.medium))
+                    if !showSettings {
+                        Text(settingsSummary)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
+                    Spacer(minLength: 0)
+                }
+                .contentShape(Rectangle())
+                .onTapGesture { withAnimation(.easeOut(duration: 0.2)) { showSettings.toggle() } }
+            }
+          }
         }
+        .disabled(doc.isLocked)
     }
 
     // MARK: - Hierarchical Line Items Builder
@@ -375,16 +421,20 @@ struct DocumentEditorView: View {
     private var lineItemsSection: some View {
         let topLevel = items.filter { $0.parentItemId == nil }.sorted { $0.sortOrder < $1.sortOrder }
 
-        return GroupBox {
+        return VStack(alignment: .leading, spacing: 12) {
             VStack(alignment: .leading, spacing: 10) {
-                HStack {
-                    Text("Line Items (\(topLevel.count))")
-                        .font(.headline)
+                HStack(spacing: 8) {
+                    Text("Line items")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                    Text("\(topLevel.count)")
+                        .font(.caption.monospacedDigit())
+                        .foregroundStyle(.secondary)
                     Spacer()
                     if !doc.isLocked {
-                        Button("+ Line") { addItem(kind: .cost) }
-                        Button("+ Group") { addItem(kind: .group) }
-                        Menu("More Blocks") {
+                        Button { addItem(kind: .cost) } label: { Label("Line", systemImage: "plus") }
+                        Button { addItem(kind: .group) } label: { Label("Group", systemImage: "plus") }
+                        Menu {
                             Button("Section Title") { addItem(kind: .title) }
                             Button("Subtotal") { addItem(kind: .subtotal) }
                             Button("Percentage Discount (-)") { addItem(kind: .dynamicCost, pctMode: .subtract) }
@@ -393,7 +443,10 @@ struct DocumentEditorView: View {
                             Button("Page Break") { addItem(kind: .pageBreak) }
                             Divider()
                             Button("Insert from Catalog...") { showCatalogPicker = true }
-                        }
+                        } label: { Image(systemName: "ellipsis") }
+                        .menuIndicator(.hidden)
+                        .fixedSize()
+                        .help("More blocks")
                     }
                 }
 
@@ -401,7 +454,7 @@ struct DocumentEditorView: View {
                     Text("No line items yet. Add a Line Item, Group, or insert from Catalog.")
                         .font(.callout)
                         .foregroundStyle(.secondary)
-                        .padding(.vertical, 16)
+                        .padding(.vertical, 24)
                         .frame(maxWidth: .infinity)
                 } else {
                     ForEach(Array(topLevel.enumerated()), id: \.element.id) { idx, topItem in
@@ -409,8 +462,23 @@ struct DocumentEditorView: View {
                     }
                 }
             }
-            .padding(6)
         }
+    }
+
+    private func notesEditor(_ text: Binding<String>, placeholder: LocalizedStringKey, minHeight: CGFloat = 44) -> some View {
+        TextEditor(text: text)
+            .font(.callout)
+            .scrollContentBackground(.hidden)
+            .padding(.horizontal, 4).padding(.vertical, 4)
+            .frame(minHeight: minHeight, maxHeight: 110)
+            .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 6))
+            .overlay(alignment: .topLeading) {
+                if text.wrappedValue.isEmpty {
+                    Text(placeholder).font(.callout).foregroundStyle(.tertiary)
+                        .padding(.horizontal, 9).padding(.vertical, 4).allowsHitTesting(false)
+                }
+            }
+            .disabled(doc.isLocked)
     }
 
     @ViewBuilder
@@ -421,19 +489,16 @@ struct DocumentEditorView: View {
 
             VStack(alignment: .leading, spacing: 8) {
                 HStack(spacing: 8) {
-                    Image(systemName: iconFor(item.kind))
-                        .foregroundStyle(.secondary)
-                        .frame(width: 18)
-
-                    Text(item.kind.displayName.uppercased())
-                        .font(.caption2.weight(.bold))
+                    Text(item.kind == .cost ? "Item \(topIndex + 1)" : item.kind.displayName)
+                        .font(.caption.weight(.medium))
                         .foregroundStyle(.secondary)
 
-                    if item.kind == .cost || item.kind == .dynamicCost {
-                        Toggle("Optional", isOn: $items[idx].isOptional)
-                            .toggleStyle(.checkbox)
-                            .controlSize(.mini)
-                            .disabled(doc.isLocked)
+                    if item.isOptional && (item.kind == .cost || item.kind == .dynamicCost) {
+                        Text("Optional")
+                            .font(.caption2)
+                            .padding(.horizontal, 6).padding(.vertical, 1)
+                            .background(Color.primary.opacity(0.08), in: Capsule())
+                            .foregroundStyle(.secondary)
                     }
 
                     Spacer()
@@ -444,12 +509,19 @@ struct DocumentEditorView: View {
                     }
 
                     if !doc.isLocked {
-                        Button { moveTopLevelItem(id: item.id, delta: -1) } label: { Image(systemName: "arrow.up") }
-                            .buttonStyle(.borderless).disabled(topIndex == 0)
-                        Button { moveTopLevelItem(id: item.id, delta: 1) } label: { Image(systemName: "arrow.down") }
-                            .buttonStyle(.borderless).disabled(topIndex == topCount - 1)
-                        Button(role: .destructive) { removeItem(id: item.id) } label: { Image(systemName: "trash") }
-                            .buttonStyle(.borderless)
+                        Menu {
+                            if item.kind == .cost || item.kind == .dynamicCost {
+                                Toggle("Optional", isOn: $items[idx].isOptional)
+                                Divider()
+                            }
+                            Button("Move Up") { moveTopLevelItem(id: item.id, delta: -1) }.disabled(topIndex == 0)
+                            Button("Move Down") { moveTopLevelItem(id: item.id, delta: 1) }.disabled(topIndex == topCount - 1)
+                            Divider()
+                            Button("Delete", role: .destructive) { removeItem(id: item.id) }
+                        } label: { Image(systemName: "ellipsis") }
+                        .menuStyle(.borderlessButton)
+                        .menuIndicator(.hidden)
+                        .fixedSize()
                     }
                 }
 
@@ -470,11 +542,7 @@ struct DocumentEditorView: View {
                     TextField("Note heading (optional)", text: $items[idx].title)
                         .textFieldStyle(.roundedBorder)
                         .disabled(doc.isLocked)
-                    TextEditor(text: $items[idx].notes)
-                        .font(.callout)
-                        .frame(minHeight: 46)
-                        .border(Color.secondary.opacity(0.2))
-                        .disabled(doc.isLocked)
+                    notesEditor($items[idx].notes, placeholder: "Note text", minHeight: 46)
 
                 case .dynamicCost:
                     HStack(spacing: 8) {
@@ -497,24 +565,24 @@ struct DocumentEditorView: View {
                     .disabled(doc.isLocked)
 
                 case .cost:
+                    TextField("Item title", text: $items[idx].title)
+                        .textFieldStyle(.roundedBorder)
+                        .disabled(doc.isLocked)
                     HStack(spacing: 8) {
-                        TextField("Item title", text: $items[idx].title)
-                            .textFieldStyle(.roundedBorder)
                         TextField("Qty", text: $items[idx].quantity)
-                            .textFieldStyle(.roundedBorder).frame(width: 58)
+                            .frame(width: 56)
                         TextField("Unit", text: $items[idx].unit)
-                            .textFieldStyle(.roundedBorder).frame(width: 48)
+                            .frame(width: 56)
                         Text("×").foregroundStyle(.secondary)
                         TextField("Unit price", text: $items[idx].unitPrice)
-                            .textFieldStyle(.roundedBorder).frame(width: 82)
+                            .frame(width: 90)
+                        Spacer(minLength: 0)
                     }
+                    .textFieldStyle(.roundedBorder)
+                    .multilineTextAlignment(.trailing)
                     .disabled(doc.isLocked)
 
-                    TextEditor(text: $items[idx].notes)
-                        .font(.callout)
-                        .frame(minHeight: 44, maxHeight: 110)
-                        .border(Color.secondary.opacity(0.2))
-                        .disabled(doc.isLocked)
+                    notesEditor($items[idx].notes, placeholder: "Description (optional)")
 
                 case .group:
                     HStack(spacing: 8) {
@@ -532,11 +600,7 @@ struct DocumentEditorView: View {
                     .disabled(doc.isLocked)
 
                     if !items[idx].notes.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !doc.isLocked {
-                        TextEditor(text: $items[idx].notes)
-                            .font(.callout)
-                            .frame(minHeight: 44, maxHeight: 110)
-                            .border(Color.secondary.opacity(0.2))
-                            .disabled(doc.isLocked)
+                        notesEditor($items[idx].notes, placeholder: "Description (optional)")
                     }
 
                     let children = items.filter { $0.parentItemId == item.id }.sorted { $0.sortOrder < $1.sortOrder }
@@ -570,9 +634,9 @@ struct DocumentEditorView: View {
                     .padding(.leading, 18)
                 }
             }
-            .padding(10)
-            .background(Color.primary.opacity(0.03), in: RoundedRectangle(cornerRadius: 8))
-            .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Color.primary.opacity(0.08), lineWidth: 1))
+            .padding(12)
+            .background(Color.primary.opacity(0.03), in: RoundedRectangle(cornerRadius: 10))
+            .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Color.primary.opacity(0.08), lineWidth: 1))
         }
     }
 
@@ -580,62 +644,90 @@ struct DocumentEditorView: View {
 
     private var totalsSummaryCard: some View {
         let calc = calculation
-        return GroupBox {
-            VStack(spacing: 6) {
-                HStack {
-                    Text("Subtotal")
-                    Spacer()
-                    Text(SwissFormat.amount(calc.subtotalBeforeDocDiscount, currency: doc.currencyCode)).monospacedDigit()
-                }
+        return VStack(spacing: 8) {
+            HStack {
+                Text("Subtotal").foregroundStyle(.secondary)
+                Spacer()
+                Text(SwissFormat.amount(calc.subtotalBeforeDocDiscount, currency: doc.currencyCode)).monospacedDigit()
+            }
+            HStack(spacing: 6) {
+                Text("Discount").foregroundStyle(.secondary)
+                TextField("0", text: $doc.documentDiscountPercent)
+                    .textFieldStyle(.roundedBorder)
+                    .multilineTextAlignment(.trailing)
+                    .frame(width: 52)
+                    .disabled(doc.isLocked)
+                Text("%").foregroundStyle(.secondary)
+                Spacer()
                 if calc.documentDiscountAmount != 0 {
-                    HStack {
-                        Text("Document Discount (\(doc.documentDiscountPercent)%)")
-                        Spacer()
-                        Text(SwissFormat.amount(calc.documentDiscountAmount, currency: doc.currencyCode)).monospacedDigit()
-                    }
-                }
-                if doc.vatEnabled {
-                    HStack {
-                        Text("Swiss VAT (\(doc.vatRate)%)")
-                        Spacer()
-                        Text(SwissFormat.amount(calc.vatAmount, currency: doc.currencyCode)).monospacedDigit()
-                    }
-                }
-                Divider()
-                HStack {
-                    Text("Total").font(.headline)
-                    Spacer()
-                    Text(SwissFormat.amount(calc.grandTotal, currency: doc.currencyCode))
-                        .font(.title3.weight(.bold).monospacedDigit())
-                }
-                if doc.kind == .invoice && doc.paidDecimal > 0 {
-                    HStack {
-                        Text("Paid").foregroundStyle(.green)
-                        Spacer()
-                        Text(SwissFormat.amount(doc.paidDecimal, currency: doc.currencyCode)).foregroundStyle(.green).monospacedDigit()
-                    }
-                    HStack {
-                        Text("Balance Due").font(.callout.weight(.semibold))
-                        Spacer()
-                        Text(SwissFormat.amount(max(0, calc.grandTotal - doc.paidDecimal), currency: doc.currencyCode))
-                            .font(.callout.weight(.semibold).monospacedDigit())
-                    }
+                    Text(SwissFormat.amount(calc.documentDiscountAmount, currency: doc.currencyCode)).monospacedDigit()
                 }
             }
-            .padding(6)
+            HStack(spacing: 8) {
+                Toggle("Swiss VAT", isOn: $doc.vatEnabled)
+                    .toggleStyle(.switch)
+                    .controlSize(.small)
+                    .foregroundStyle(doc.vatEnabled ? .primary : .secondary)
+                    .disabled(doc.isLocked)
+                if doc.vatEnabled {
+                    Picker("", selection: $doc.vatRate) {
+                        Text("8.1% Standard").tag("8.1")
+                        Text("2.6% Reduced").tag("2.6")
+                        Text("3.8% Lodging").tag("3.8")
+                    }
+                    .labelsHidden()
+                    .fixedSize()
+                    .disabled(doc.isLocked)
+                }
+                Spacer()
+                if doc.vatEnabled {
+                    Text(SwissFormat.amount(calc.vatAmount, currency: doc.currencyCode)).monospacedDigit()
+                }
+            }
+            Divider().padding(.vertical, 2)
+            HStack(alignment: .firstTextBaseline) {
+                Text("Total").font(.headline)
+                Spacer()
+                Text(SwissFormat.amount(calc.grandTotal, currency: doc.currencyCode))
+                    .font(.title2.weight(.bold).monospacedDigit())
+            }
+            if doc.kind == .invoice && doc.paidDecimal > 0 {
+                HStack {
+                    Text("Paid").foregroundStyle(.green)
+                    Spacer()
+                    Text(SwissFormat.amount(doc.paidDecimal, currency: doc.currencyCode)).foregroundStyle(.green).monospacedDigit()
+                }
+                HStack {
+                    Text("Balance Due").font(.callout.weight(.semibold))
+                    Spacer()
+                    Text(SwissFormat.amount(max(0, calc.grandTotal - doc.paidDecimal), currency: doc.currencyCode))
+                        .font(.callout.weight(.semibold).monospacedDigit())
+                }
+            }
         }
+        .padding(14)
+        .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 10))
     }
 
     // MARK: - Bottom Info Drawer
 
     private var bottomInfoSection: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Picker("Details", selection: $bottomTab) {
-                ForEach(BottomTab.allCases) { tab in
-                    Text(tab.rawValue).tag(tab)
+            HStack(spacing: 6) {
+                ForEach(BottomTab.allCases.filter { $0 != .none }) { tab in
+                    Button {
+                        withAnimation(.easeOut(duration: 0.2)) { bottomTab = (bottomTab == tab) ? .none : tab }
+                    } label: {
+                        Text(tab.rawValue)
+                            .font(.callout)
+                            .padding(.horizontal, 10).padding(.vertical, 4)
+                            .background(bottomTab == tab ? Color.accentColor.opacity(0.18) : Color.clear, in: Capsule())
+                            .foregroundStyle(bottomTab == tab ? Color.accentColor : .secondary)
+                    }
+                    .buttonStyle(.plain)
                 }
+                Spacer()
             }
-            .pickerStyle(.segmented)
 
             switch bottomTab {
             case .none:

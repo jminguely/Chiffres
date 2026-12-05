@@ -490,6 +490,42 @@ public final class ChiffresDatabase: Sendable {
             try db.create(index: "idx_vouchers_purchaseDate", on: "vouchers", columns: ["purchaseDate"])
         }
 
+        migrator.registerMigration("v4_modern_voucher_card") { db in
+            let legacyNoteFR = "Ce bon cadeau est valable sur rendez-vous. Merci de le présenter lors de votre visite."
+            let legacyNoteEN = "This gift voucher is redeemable by appointment. Please present it during your visit."
+            let legacyNoteDE = "Dieser Gutschein ist nach Terminvereinbarung einlösbar. Bitte bringen Sie ihn zu Ihrem Termin mit."
+
+            let idsToUpgrade = [DefaultVoucherLayouts.a5LandscapeId, DefaultVoucherLayouts.a4PrintableId]
+            for layoutId in idsToUpgrade {
+                guard var layout = try VoucherLayout.fetchOne(db, key: layoutId) else { continue }
+                var cfg = layout.config
+                cfg.backgroundColorHex = "#0A1926"
+                cfg.accentColorHex = "#2A4A5E"
+                cfg.textColorHex = "#FFFFFF"
+                cfg.mutedColorHex = "#8FA3B3"
+                cfg.borderStyle = .none
+                cfg.marginMm = (layoutId == DefaultVoucherLayouts.a4PrintableId) ? 16 : 8
+                cfg.fontFamily = "Georgia"
+                cfg.titleFontSizePt = (layoutId == DefaultVoucherLayouts.a4PrintableId) ? 32 : 34
+                cfg.bodyFontSizePt = 11
+                cfg.logoSizeMm = 22
+                cfg.renderLogoInLightColor = true
+                cfg.showBuyer = false
+                if cfg.footerNoteFR == legacyNoteFR { cfg.footerNoteFR = "" }
+                if cfg.footerNoteEN == legacyNoteEN { cfg.footerNoteEN = "" }
+                if cfg.footerNoteDE == legacyNoteDE { cfg.footerNoteDE = "" }
+                layout.config = cfg
+                layout.updatedAt = Date()
+                try layout.update(db)
+            }
+        }
+
+        migrator.registerMigration("v5_time_entry_start") { db in
+            try db.alter(table: "time_entries") { t in
+                t.add(column: "startMinutes", .integer)
+            }
+        }
+
         return migrator
     }
 }

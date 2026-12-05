@@ -15,6 +15,7 @@ struct TimeEntryEditorSheet: View {
     let onOpenInvoice: (String) -> Void
 
     @State private var workDate: Date
+    @State private var startText: String
     @State private var clientId: String
     @State private var projectId: String?
     @State private var durationText: String
@@ -39,6 +40,7 @@ struct TimeEntryEditorSheet: View {
         self.onDuplicated = onDuplicated
         self.onOpenInvoice = onOpenInvoice
         _workDate = State(initialValue: entry.workDate)
+        _startText = State(initialValue: entry.startMinutes.map { String(format: "%02d:%02d", $0 / 60, $0 % 60) } ?? "")
         _clientId = State(initialValue: entry.clientId)
         _projectId = State(initialValue: entry.projectId)
         _durationText = State(initialValue: SwissFormat.durationInput(entry.durationSeconds))
@@ -109,6 +111,7 @@ struct TimeEntryEditorSheet: View {
             && !trimmedDescription.isEmpty
             && parsedDurationSeconds != nil
             && parsedRate != nil
+            && (startText.trimmingCharacters(in: .whitespaces).isEmpty || parsedStartMinutes != nil)
     }
 
     var body: some View {
@@ -200,6 +203,24 @@ struct TimeEntryEditorSheet: View {
                             }
                             .controlSize(.small)
                         }
+                    }
+                }
+
+                GridRow {
+                    Text("Start")
+                        .font(.callout.weight(.medium))
+                        .foregroundStyle(.secondary)
+                        .frame(width: 92, alignment: .trailing)
+
+                    HStack(spacing: 8) {
+                        TextField("09:30", text: $startText)
+                            .textFieldStyle(.roundedBorder)
+                            .frame(width: 140)
+                            .disabled(isLockedBilled)
+                        Text(parsedStartMinutes == nil && !startText.trimmingCharacters(in: .whitespaces).isEmpty
+                             ? "Use HH:MM" : "Optional, places it on the weekly planner")
+                            .font(.caption)
+                            .foregroundStyle(parsedStartMinutes == nil && !startText.trimmingCharacters(in: .whitespaces).isEmpty ? Color.red : Color.secondary)
                     }
                 }
 
@@ -469,6 +490,19 @@ struct TimeEntryEditorSheet: View {
         durationText = SwissFormat.durationInput(updated)
     }
 
+    private var parsedStartMinutes: Int? {
+        let t = startText.trimmingCharacters(in: .whitespaces).lowercased()
+        if t.isEmpty { return nil }
+        let parts = t.replacingOccurrences(of: "h", with: ":").split(separator: ":", omittingEmptySubsequences: false)
+        guard let h = Int(parts[0]), (0..<24).contains(h) else { return nil }
+        var m = 0
+        if parts.count > 1, !parts[1].isEmpty {
+            guard let mm = Int(parts[1]), (0..<60).contains(mm) else { return nil }
+            m = mm
+        }
+        return h * 60 + m
+    }
+
     private func saveChanges() {
         guard let store = appState.store,
               let secs = parsedDurationSeconds,
@@ -477,6 +511,7 @@ struct TimeEntryEditorSheet: View {
 
         var updated = entry
         updated.workDate = workDate
+        updated.startMinutes = parsedStartMinutes
         updated.clientId = clientId
         updated.projectId = projectId
         updated.durationSeconds = secs
