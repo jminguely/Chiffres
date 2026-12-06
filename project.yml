@@ -44,7 +44,7 @@ targets:
         ENABLE_HARDENED_RUNTIME: NO
         COMBINE_HIDPI_IMAGES: YES
         MARKETING_VERSION: "1.5.1"
-        CURRENT_PROJECT_VERSION: "9"
+        CURRENT_PROJECT_VERSION: "10"
     info:
       path: App/Info.plist
       properties:
@@ -102,7 +102,7 @@ targets:
         GENERATE_INFOPLIST_FILE: NO
         CODE_SIGN_ENTITLEMENTS: ChiffresIOS/ChiffresIOS.entitlements
         MARKETING_VERSION: "1.5.1"
-        CURRENT_PROJECT_VERSION: "9"
+        CURRENT_PROJECT_VERSION: "10"
         SUPPORTS_MACCATALYST: NO
     info:
       path: ChiffresIOS/Info.plist
@@ -157,7 +157,7 @@ targets:
         GENERATE_INFOPLIST_FILE: NO
         CODE_SIGN_ENTITLEMENTS: ChiffresShareExtension/ChiffresShareExtension.entitlements
         MARKETING_VERSION: "1.5.1"
-        CURRENT_PROJECT_VERSION: "9"
+        CURRENT_PROJECT_VERSION: "10"
         APPLICATION_EXTENSION_API_ONLY: YES
     info:
       path: ChiffresShareExtension/Info.plist
