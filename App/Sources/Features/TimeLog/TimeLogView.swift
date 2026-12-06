@@ -1446,7 +1446,7 @@ struct TimeLogWeekView: View {
                         ZStack(alignment: .topLeading) {
                             hourRows
                             HStack(spacing: 0) {
-                                Color.clear.frame(width: gutter)
+                                Color.clear.frame(width: gutter, height: 1)
                                 ForEach(Array(days.enumerated()), id: \.element) { idx, day in
                                     dayColumn(day, index: idx, colW: colW)
                                         .zIndex(drag.map { d in scheduled(on: day).contains { $0.id == d.id } ? 1 : 0 } ?? 0)
@@ -1471,7 +1471,7 @@ struct TimeLogWeekView: View {
 
     private func dayHeaders(colW: CGFloat) -> some View {
         HStack(spacing: 0) {
-            Color.clear.frame(width: gutter)
+            Color.clear.frame(width: gutter, height: 1)
             ForEach(days, id: \.self) { day in
                 let isToday = cal.isDateInToday(day)
                 let secs = dayTotal(day)
@@ -1548,7 +1548,7 @@ struct TimeLogWeekView: View {
             ForEach(0..<24, id: \.self) { h in
                 ZStack(alignment: .topLeading) {
                     HStack(spacing: 0) {
-                        Color.clear.frame(width: gutter)
+                        Color.clear.frame(width: gutter, height: 1)
                         Rectangle().fill(Color.primary.opacity(0.08)).frame(height: 1)
                     }
                     if h > 0 {
