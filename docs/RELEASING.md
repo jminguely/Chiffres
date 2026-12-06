@@ -59,3 +59,51 @@ Mark the GitHub Release as a draft or delete it: `releases/latest` then resolves
 - **Notarization rejected**: `xcrun notarytool log <submission-id> --keychain-profile chiffres-notary`.
 - **Build log**: `dist/<version>/build.log`.
 - **Test an update locally**: install an older release, publish a newer one, then use *Chiffres → Check for Updates…*.
+
+---
+
+# Releasing Chiffres iOS (TestFlight)
+
+iOS builds are distributed to friends via **TestFlight** (external testers invited by email). Releases are cut locally with one command, independently from macOS releases:
+
+```bash
+make release-ios-check    # preflight: verifies App Store Connect API key & prerequisites
+make release-ios          # test → bump build → archive → upload to TestFlight → commit & push
+make release-ios-dry      # archive locally into dist/ without uploading or committing
+```
+
+Options for `make release-ios`: `YES=1` to skip the confirmation prompt, `SKIP_TESTS=1` to skip `swift test`.
+
+## Versioning
+
+`make release-ios` keeps the current `MARKETING_VERSION` (shared with macOS) and automatically increments `CURRENT_PROJECT_VERSION` across `project.yml` (keeping `ChiffresIOS` and `ChiffresShareExtension` in sync), then commits and pushes the bump to `main` (without creating a git tag or GitHub Release).
+
+`ITSAppUsesNonExemptEncryption` is set to `false` in `project.yml`, so builds skip the manual export compliance prompt in App Store Connect.
+
+## One-time setup (Apple / App Store Connect)
+
+1. **Create the iOS App in App Store Connect** (https://appstoreconnect.apple.com/apps):
+   - Platform: **iOS**
+   - Bundle ID: `ch.minguely.Chiffres.ios` (automatic signing registers `ch.minguely.Chiffres.ios`, `ch.minguely.Chiffres.ios.ShareExtension`, and App Group `group.ch.minguely.Chiffres` on your team `7Q735N778K`).
+2. **Create an App Store Connect API Key**:
+   - Open *Users and Access → Integrations → App Store Connect API* (https://appstoreconnect.apple.com/access/integrations/api).
+   - Generate a key with the **App Manager** role.
+   - Download `AuthKey_<KEY_ID>.p8` (can only be downloaded once) and store it locally:
+     ```bash
+     mkdir -p ~/.appstoreconnect/private_keys
+     mv ~/Downloads/AuthKey_<KEY_ID>.p8 ~/.appstoreconnect/private_keys/
+     chmod 600 ~/.appstoreconnect/private_keys/AuthKey_<KEY_ID>.p8
+     ```
+   - Save the Key ID and Issuer ID in `~/.appstoreconnect/chiffres.env` (never committed):
+     ```bash
+     cat > ~/.appstoreconnect/chiffres.env <<'EOF'
+     ASC_KEY_ID=<YOUR_KEY_ID>
+     ASC_ISSUER_ID=<YOUR_ISSUER_ID>
+     EOF
+     chmod 600 ~/.appstoreconnect/chiffres.env
+     ```
+3. **Verify**: run `make release-ios-check`.
+4. **Invite friends on TestFlight** (after the first `make release-ios` finishes processing):
+   - In App Store Connect → **TestFlight → External Testing**, create a group (e.g. *Amis*) and add your friends' emails.
+   - Fill in the Beta App Information (contact email + short description of what to test) and submit the first build of each new `MARKETING_VERSION` for **Beta App Review** (typically < 24h; subsequent builds of the same version are usually approved almost immediately).
+   - Builds expire after **90 days** — run `make release-ios` before expiry to push a fresh build automatically to testers.

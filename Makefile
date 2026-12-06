@@ -1,4 +1,4 @@
-.PHONY: install install-fast test branding dev clean release-check release release-dry
+.PHONY: install install-fast test branding dev clean release-check release release-dry release-ios-check release-ios release-ios-dry
 
 ## Full routine: run tests, compile Release, install to /Applications/Chiffres.app, and launch
 install:
@@ -37,6 +37,21 @@ release:
 ## Build, sign & notarize a release into dist/ without tagging or uploading
 release-dry:
 	./scripts/release.sh --no-publish $(if $(VERSION),--version $(VERSION),--bump $(or $(BUMP),patch)) --yes
+
+## Verify App Store Connect API key and prerequisites for iOS TestFlight releases
+release-ios-check:
+	./scripts/release-ios-check.sh
+
+## Upload a new iOS build to TestFlight (keeps current MARKETING_VERSION, bumps build number)
+##   optional: YES=1 to skip confirmation, SKIP_TESTS=1 to skip swift test
+release-ios:
+	./scripts/release-ios.sh \
+		$(if $(YES),--yes) \
+		$(if $(SKIP_TESTS),--skip-tests)
+
+## Archive iOS locally into dist/ without uploading to TestFlight or committing
+release-ios-dry:
+	./scripts/release-ios.sh --no-publish --yes $(if $(SKIP_TESTS),--skip-tests)
 
 ## Clean build artifacts
 clean:

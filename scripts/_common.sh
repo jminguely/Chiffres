@@ -9,8 +9,24 @@ GITHUB_REPO="${GITHUB_REPO:-jminguely/Chiffres}"
 NOTARY_PROFILE="${NOTARY_PROFILE:-chiffres-notary}"        # `xcrun notarytool store-credentials` profile name
 SPARKLE_ACCOUNT="${SPARKLE_ACCOUNT:-ch.minguely.Chiffres}" # Keychain account of the Sparkle EdDSA key
 APP_NAME="Chiffres"
+IOS_SCHEME="ChiffresIOS"
 DERIVED_DATA="$REPO_ROOT/DerivedData"
 SPARKLE_BIN="$DERIVED_DATA/SourcePackages/artifacts/sparkle/Sparkle/bin"
+ASC_CONFIG_FILE="${ASC_CONFIG_FILE:-$HOME/.appstoreconnect/chiffres.env}"
+
+# Loads App Store Connect API Key settings from $ASC_CONFIG_FILE if not already set in env.
+load_asc_config() {
+  local prev_key_id="${ASC_KEY_ID:-}"
+  local prev_issuer_id="${ASC_ISSUER_ID:-}"
+  local prev_key_path="${ASC_KEY_PATH:-}"
+  if [[ -f "$ASC_CONFIG_FILE" ]]; then
+    # shellcheck disable=SC1090
+    source "$ASC_CONFIG_FILE"
+  fi
+  ASC_KEY_ID="${prev_key_id:-${ASC_KEY_ID:-}}"
+  ASC_ISSUER_ID="${prev_issuer_id:-${ASC_ISSUER_ID:-}}"
+  ASC_KEY_PATH="${prev_key_path:-${ASC_KEY_PATH:-$HOME/.appstoreconnect/private_keys/AuthKey_${ASC_KEY_ID}.p8}}"
+}
 
 info() { echo "▸ $*"; }
 ok()   { echo "✓ $*"; }
