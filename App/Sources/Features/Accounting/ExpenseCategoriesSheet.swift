@@ -42,7 +42,7 @@ struct ExpenseCategoriesSheet: View {
                         .textFieldStyle(.roundedBorder)
                         .onSubmit { addCategory() }
                     Button("Add") { addCategory() }
-                        .buttonStyle(.borderedProminent)
+                        .buttonStyle(.chiffresPrimary)
                         .disabled(newName.trimmingCharacters(in: .whitespaces).isEmpty)
                 }
 

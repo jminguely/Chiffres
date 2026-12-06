@@ -94,7 +94,7 @@ struct GrandLivreView: View {
                 Button { exportGrandLivrePDF(report) } label: {
                     Label("Export PDF", systemImage: "doc.richtext")
                 }
-                .buttonStyle(.borderedProminent)
+                .buttonStyle(.chiffresPrimary)
 
                 Button { exportGrandLivreCSV(report) } label: {
                     Label("CSV", systemImage: "tablecells")

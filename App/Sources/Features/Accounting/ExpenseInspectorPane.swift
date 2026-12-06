@@ -132,7 +132,7 @@ struct ExpenseInspectorPane: View {
                 } label: {
                     Label("Mark Reviewed", systemImage: "checkmark.circle.fill")
                 }
-                .buttonStyle(.borderedProminent)
+                .buttonStyle(.chiffresPrimary)
                 .disabled(!canMarkReviewed)
                 .keyboardShortcut(.return, modifiers: .command)
             } else {
@@ -142,7 +142,7 @@ struct ExpenseInspectorPane: View {
                 Button("Save Changes") {
                     save(newStatus: .complete)
                 }
-                .buttonStyle(.borderedProminent)
+                .buttonStyle(.chiffresPrimary)
                 .disabled(!isDirty || !canMarkReviewed)
                 .keyboardShortcut("s", modifiers: .command)
             }

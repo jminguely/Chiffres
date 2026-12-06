@@ -66,14 +66,14 @@ struct DocumentsListView: View {
                     HStack {
                         Text(kind == .estimate ? "Estimates" : "Invoices")
                             .font(.headline)
+                            .foregroundStyle(ChiffresTheme.inkPrimary)
                         Spacer()
                         Button {
                             createNew()
                         } label: {
                             Label("New", systemImage: "plus")
                         }
-                        .buttonStyle(.borderedProminent)
-                        .controlSize(.small)
+                        .buttonStyle(.chiffresPrimaryCompact)
                     }
 
                     TextField("Search number, client, project...", text: $searchText)
@@ -94,64 +94,94 @@ struct DocumentsListView: View {
                 }
                 .padding(14)
 
-                Divider()
+                Rectangle()
+                    .fill(ChiffresTheme.hairline)
+                    .frame(height: 1)
 
-                List(filteredDocuments, selection: $selectedDocId) { doc in
-                    VStack(alignment: .leading, spacing: 4) {
-                        HStack {
-                            Text(doc.number.isEmpty ? "Draft" : doc.number)
-                                .font(.headline.monospacedDigit())
-                            if doc.isLocked {
-                                Image(systemName: "lock.fill")
-                                    .font(.caption2)
-                                    .foregroundStyle(.secondary)
+                ScrollView {
+                    LazyVStack(spacing: 2) {
+                        ForEach(filteredDocuments) { doc in
+                            let isSelected = selectedDocId == doc.id
+                            VStack(alignment: .leading, spacing: 5) {
+                                HStack(spacing: 6) {
+                                    Text(doc.number.isEmpty ? "Draft" : doc.number)
+                                        .font(.system(size: 13.5, weight: .semibold).monospacedDigit())
+                                        .foregroundStyle(ChiffresTheme.inkPrimary)
+                                    if doc.isLocked {
+                                        Image(systemName: "lock.fill")
+                                            .font(.caption2)
+                                            .foregroundStyle(ChiffresTheme.inkTertiary)
+                                    }
+                                    Spacer()
+                                    Text(SwissFormat.amount(doc.totalDecimal, currency: doc.currencyCode))
+                                        .font(.system(size: 13, weight: .semibold).monospacedDigit())
+                                        .foregroundStyle(ChiffresTheme.inkPrimary)
+                                }
+                                Text(appState.clientName(for: doc.clientId))
+                                    .font(.system(size: 12.5, weight: .medium))
+                                    .foregroundStyle(ChiffresTheme.inkSecondary)
+                                    .lineLimit(1)
+                                let subtitle = [appState.projectName(for: doc.projectId), doc.title].filter { !$0.isEmpty }.joined(separator: " — ")
+                                if !subtitle.isEmpty {
+                                    Text(subtitle)
+                                        .font(.caption)
+                                        .foregroundStyle(ChiffresTheme.inkTertiary)
+                                        .lineLimit(1)
+                                }
+                                HStack {
+                                    Text(SwissFormat.date(doc.issueDate))
+                                        .font(.caption2.monospacedDigit())
+                                        .foregroundStyle(ChiffresTheme.inkTertiary)
+                                    Spacer()
+                                    DocumentStatusBadge(document: doc)
+                                }
+                                .padding(.top, 2)
                             }
-                            Spacer()
-                            Text(SwissFormat.amount(doc.totalDecimal, currency: doc.currencyCode))
-                                .font(.callout.weight(.semibold).monospacedDigit())
-                        }
-                        Text(appState.clientName(for: doc.clientId))
-                            .font(.subheadline)
-                            .lineLimit(1)
-                        let subtitle = [appState.projectName(for: doc.projectId), doc.title].filter { !$0.isEmpty }.joined(separator: " — ")
-                        if !subtitle.isEmpty {
-                            Text(subtitle)
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                                .lineLimit(1)
-                        }
-                        HStack {
-                            Text(SwissFormat.date(doc.issueDate))
-                                .font(.caption2)
-                                .foregroundStyle(.secondary)
-                            Spacer()
-                            DocumentStatusBadge(document: doc)
-                        }
-                    }
-                    .padding(.vertical, 4)
-                    .contentShape(Rectangle())
-                    .tag(doc.id)
-                    .contextMenu {
-                        documentContextMenu(for: doc)
-                    }
-                }
-                .listStyle(.inset)
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 10)
+                            .background(
+                                isSelected ? ChiffresTheme.listSelection : Color.clear,
+                                in: RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            )
+                            .contentShape(Rectangle())
+                            .onTapGesture {
+                                selectedDocId = doc.id
+                            }
+                            .contextMenu {
+                                documentContextMenu(for: doc)
+                            }
 
-                Divider()
+                            if !isSelected {
+                                Rectangle()
+                                    .fill(ChiffresTheme.hairline.opacity(0.6))
+                                    .frame(height: 0.5)
+                                    .padding(.horizontal, 12)
+                            }
+                        }
+                    }
+                    .padding(8)
+                }
+                .background(ChiffresTheme.surface)
+
+                Rectangle()
+                    .fill(ChiffresTheme.hairline)
+                    .frame(height: 1)
 
                 HStack {
                     Text("\(filteredDocuments.count) items")
                         .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(ChiffresTheme.inkSecondary)
                     Spacer()
                     let sumCHF = filteredDocuments.reduce(Decimal.zero) { $0 + $1.totalInCHF }
                     Text(SwissFormat.amount(sumCHF, currency: "CHF"))
                         .font(.caption.weight(.semibold).monospacedDigit())
+                        .foregroundStyle(ChiffresTheme.inkPrimary)
                 }
                 .padding(.horizontal, 14)
-                .padding(.vertical, 8)
-                .background(.bar)
+                .padding(.vertical, 9)
+                .background(ChiffresTheme.surface)
             }
+            .background(ChiffresTheme.surface)
         } trailing: {
             // Right: Document Editor + Live Preview
             if let docId = selectedDocId, let doc = appState.documents.first(where: { $0.id == docId }) {

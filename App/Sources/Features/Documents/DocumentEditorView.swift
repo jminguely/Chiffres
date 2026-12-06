@@ -16,11 +16,11 @@ struct EditorSection<Content: View>: View {
         VStack(alignment: .leading, spacing: 8) {
             Text(title)
                 .font(.subheadline.weight(.semibold))
-                .foregroundStyle(.secondary)
+                .foregroundStyle(ChiffresTheme.inkSecondary)
             VStack(alignment: .leading, spacing: 14) { content }
-                .padding(14)
+                .padding(16)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 10))
+                .chiffresCard(cornerRadius: 12)
         }
     }
 }
@@ -109,7 +109,9 @@ struct DocumentEditorView: View {
         VStack(spacing: 0) {
             // Top Action Bar
             topToolbar
-            Divider()
+            Rectangle()
+                .fill(ChiffresTheme.hairline)
+                .frame(height: 1)
 
             if showPDFPreview {
                 ResizableSplitView(
@@ -145,16 +147,22 @@ struct DocumentEditorView: View {
             VStack(alignment: .leading, spacing: 24) {
                 if doc.isLocked {
                     HStack(spacing: 10) {
-                        Image(systemName: "lock.fill").foregroundStyle(.orange)
+                        Image(systemName: "lock.fill")
+                            .font(.callout)
+                            .foregroundStyle(ChiffresTheme.inkSecondary)
                         Text("This \(doc.kind.displayName.lowercased()) is locked because it was sent/finalized. Unlock explicitly to modify it.")
                             .font(.callout)
+                            .foregroundStyle(ChiffresTheme.inkSecondary)
                         Spacer()
                         Button("Unlock...") { showUnlockAlert = true }
-                            .buttonStyle(.bordered)
-                            .controlSize(.small)
+                            .buttonStyle(.chiffresSecondaryCompact)
                     }
-                    .padding(10)
-                    .background(Color.orange.opacity(0.1), in: RoundedRectangle(cornerRadius: 8))
+                    .padding(12)
+                    .background(ChiffresTheme.surface, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 10, style: .continuous)
+                            .strokeBorder(ChiffresTheme.hairline, lineWidth: 1)
+                    )
                 }
 
                 metadataSection
@@ -166,6 +174,7 @@ struct DocumentEditorView: View {
             }
             .padding(20)
         }
+        .background(ChiffresTheme.canvas)
     }
 
     private var pdfPreviewPane: some View {
@@ -176,6 +185,7 @@ struct DocumentEditorView: View {
                     systemImage: (doc.isLocked && doc.frozenPdfRelPath != nil && preferFrozenPreview) ? "lock.doc" : "doc.richtext"
                 )
                 .font(.caption.weight(.semibold))
+                .foregroundStyle(ChiffresTheme.inkSecondary)
                 .lineLimit(1)
                 Spacer()
                 if doc.frozenPdfRelPath != nil {
@@ -188,15 +198,19 @@ struct DocumentEditorView: View {
                     refreshPreview()
                 } label: {
                     Image(systemName: "arrow.clockwise")
+                        .font(.caption)
                 }
-                .buttonStyle(.borderless)
+                .buttonStyle(.chiffresGhost)
             }
             .padding(.horizontal, 12)
-            .padding(.vertical, 7)
-            .background(.bar)
-            Divider()
+            .padding(.vertical, 8)
+            .background(ChiffresTheme.surface)
+            Rectangle()
+                .fill(ChiffresTheme.hairline)
+                .frame(height: 1)
             PDFPreviewView(pdfData: previewPDFData)
         }
+        .background(ChiffresTheme.canvas)
     }
 
     // MARK: - Top Toolbar
@@ -215,6 +229,7 @@ struct DocumentEditorView: View {
 
             if !doc.isLocked {
                 Button("Save") { saveAll() }
+                    .buttonStyle(.chiffresSecondary)
                     .keyboardShortcut("s", modifiers: .command)
             }
 
@@ -224,7 +239,7 @@ struct DocumentEditorView: View {
                 } label: {
                     Label("Finalize & Lock", systemImage: "checkmark.seal")
                 }
-                .buttonStyle(.borderedProminent)
+                .buttonStyle(.chiffresPrimary)
             }
 
             if doc.kind == .estimate {
@@ -237,6 +252,13 @@ struct DocumentEditorView: View {
                     Button("Duplicate as New Draft") { duplicateAsDraft() }
                     Button("Remove Estimate", role: .destructive) { deleteThisDocument() }
                 }
+                .menuStyle(.borderlessButton)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 5.5)
+                .background(ChiffresTheme.surface, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(ChiffresTheme.hairline, lineWidth: 1))
+                .fixedSize()
+
                 Button {
                     convertFull = true
                     convertPercentText = "50"
@@ -245,9 +267,9 @@ struct DocumentEditorView: View {
                 } label: {
                     Label("Convert to Invoice", systemImage: "arrow.right.doc.on.clipboard")
                 }
-                .buttonStyle(.bordered)
+                .buttonStyle(.chiffresSecondary)
             } else {
-                if doc.status != .paid && doc.status != .cancelled {
+                if doc.status != .paid && doc.status != .cancelled && doc.status != .draft {
                     Button {
                         paymentAmountText = doc.balanceDecimal.rounded(scale: 2).exactString
                         paymentDate = Date()
@@ -257,7 +279,7 @@ struct DocumentEditorView: View {
                     } label: {
                         Label("Log Payment", systemImage: "banknote")
                     }
-                    .buttonStyle(.borderedProminent)
+                    .buttonStyle(.chiffresPrimary)
                 }
                 Menu("More") {
                     Button("Mark Sent") { changeStatus(.sent) }
@@ -266,6 +288,12 @@ struct DocumentEditorView: View {
                     Button("Duplicate as New Draft") { duplicateAsDraft() }
                     Button("Delete Document", role: .destructive) { deleteThisDocument() }
                 }
+                .menuStyle(.borderlessButton)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 5.5)
+                .background(ChiffresTheme.surface, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(ChiffresTheme.hairline, lineWidth: 1))
+                .fixedSize()
             }
 
             Button {
@@ -273,17 +301,20 @@ struct DocumentEditorView: View {
             } label: {
                 Label("Export PDF", systemImage: "square.and.arrow.up")
             }
+            .buttonStyle(.chiffresSecondary)
             .keyboardShortcut("e", modifiers: .command)
 
-            Toggle(isOn: $showPDFPreview) {
+            Button {
+                showPDFPreview.toggle()
+            } label: {
                 Image(systemName: "sidebar.right")
             }
-            .toggleStyle(.button)
+            .buttonStyle(.chiffresGhost(active: showPDFPreview))
             .help("Toggle Live PDF Preview")
         }
-        .padding(.horizontal, 14)
+        .padding(.horizontal, 16)
         .padding(.vertical, 10)
-        .background(.bar)
+        .background(ChiffresTheme.surface)
     }
 
     // MARK: - Metadata Section
@@ -634,9 +665,8 @@ struct DocumentEditorView: View {
                     .padding(.leading, 18)
                 }
             }
-            .padding(12)
-            .background(Color.primary.opacity(0.03), in: RoundedRectangle(cornerRadius: 10))
-            .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Color.primary.opacity(0.08), lineWidth: 1))
+            .padding(14)
+            .chiffresCard(cornerRadius: 12)
         }
     }
 
@@ -693,9 +723,9 @@ struct DocumentEditorView: View {
             }
             if doc.kind == .invoice && doc.paidDecimal > 0 {
                 HStack {
-                    Text("Paid").foregroundStyle(.green)
+                    Text("Paid").foregroundStyle(ChiffresTheme.positive)
                     Spacer()
-                    Text(SwissFormat.amount(doc.paidDecimal, currency: doc.currencyCode)).foregroundStyle(.green).monospacedDigit()
+                    Text(SwissFormat.amount(doc.paidDecimal, currency: doc.currencyCode)).foregroundStyle(ChiffresTheme.positive).monospacedDigit()
                 }
                 HStack {
                     Text("Balance Due").font(.callout.weight(.semibold))
@@ -705,8 +735,8 @@ struct DocumentEditorView: View {
                 }
             }
         }
-        .padding(14)
-        .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 10))
+        .padding(16)
+        .chiffresCard(cornerRadius: 12)
     }
 
     // MARK: - Bottom Info Drawer
@@ -719,10 +749,14 @@ struct DocumentEditorView: View {
                         withAnimation(.easeOut(duration: 0.2)) { bottomTab = (bottomTab == tab) ? .none : tab }
                     } label: {
                         Text(tab.rawValue)
-                            .font(.callout)
-                            .padding(.horizontal, 10).padding(.vertical, 4)
-                            .background(bottomTab == tab ? Color.accentColor.opacity(0.18) : Color.clear, in: Capsule())
-                            .foregroundStyle(bottomTab == tab ? Color.accentColor : .secondary)
+                            .font(.callout.weight(bottomTab == tab ? .semibold : .regular))
+                            .padding(.horizontal, 11).padding(.vertical, 5)
+                            .background(bottomTab == tab ? ChiffresTheme.surface : Color.clear, in: Capsule())
+                            .overlay(
+                                Capsule()
+                                    .strokeBorder(bottomTab == tab ? ChiffresTheme.hairline : Color.clear, lineWidth: 1)
+                            )
+                            .foregroundStyle(bottomTab == tab ? ChiffresTheme.inkPrimary : ChiffresTheme.inkSecondary)
                     }
                     .buttonStyle(.plain)
                 }
@@ -783,7 +817,7 @@ struct DocumentEditorView: View {
                                             appState.selectedSection = .invoices
                                             appState.selectedDocumentId = inv.id
                                         }
-                                        .buttonStyle(.link)
+                                        .buttonStyle(.chiffresLink)
                                         Spacer()
                                         Text(SwissFormat.amount(inv.totalDecimal, currency: inv.currencyCode)).monospacedDigit()
                                         DocumentStatusBadge(document: inv)
@@ -833,6 +867,7 @@ struct DocumentEditorView: View {
             HStack {
                 Spacer()
                 Button("Cancel") { showPaymentSheet = false }
+                    .buttonStyle(.chiffresSecondary)
                 Button("Record Payment") {
                     guard let store = appState.store else { return }
                     let amt = Decimal.parse(paymentAmountText)
@@ -854,7 +889,7 @@ struct DocumentEditorView: View {
                         appState.errorAlertMessage = error.localizedDescription
                     }
                 }
-                .buttonStyle(.borderedProminent)
+                .buttonStyle(.chiffresPrimary)
             }
         }
         .padding(20)
@@ -883,6 +918,7 @@ struct DocumentEditorView: View {
             HStack {
                 Spacer()
                 Button("Cancel") { showConvertSheet = false }
+                    .buttonStyle(.chiffresSecondary)
                 Button("Create Draft Invoice") {
                     guard let store = appState.store else { return }
                     do {
@@ -901,7 +937,7 @@ struct DocumentEditorView: View {
                         appState.errorAlertMessage = error.localizedDescription
                     }
                 }
-                .buttonStyle(.borderedProminent)
+                .buttonStyle(.chiffresPrimary)
             }
         }
         .padding(20)

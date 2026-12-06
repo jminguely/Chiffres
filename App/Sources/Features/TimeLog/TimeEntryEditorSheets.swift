@@ -324,7 +324,7 @@ struct TimeEntryEditorSheet: View {
                                 rateText = suggestedDefaultRate.exactString
                             }
                             .controlSize(.small)
-                            .buttonStyle(.link)
+                            .buttonStyle(.chiffresLink)
                         }
                     }
                 }
@@ -419,7 +419,7 @@ struct TimeEntryEditorSheet: View {
                     Button("Save Changes") {
                         saveChanges()
                     }
-                    .buttonStyle(.borderedProminent)
+                    .buttonStyle(.chiffresPrimary)
                     .keyboardShortcut(.defaultAction)
                     .disabled(!canSave)
                 }
@@ -751,7 +751,7 @@ struct BulkEditTimeEntriesSheet: View {
                 Button("Cancel") { dismiss() }
                     .keyboardShortcut(.cancelAction)
                 Button("Apply Changes") { applyChanges() }
-                    .buttonStyle(.borderedProminent)
+                    .buttonStyle(.chiffresPrimary)
                     .keyboardShortcut(.defaultAction)
                     .disabled(!canApply)
             }

@@ -54,7 +54,7 @@ struct VoucherLayoutEditorPane: View {
                     Spacer()
                     Button("Duplicate") { duplicateLayout() }
                     Button("Save Layout") { saveLayout() }
-                        .buttonStyle(.borderedProminent)
+                        .buttonStyle(.chiffresPrimary)
                 }
                 .padding(.horizontal, 14)
                 .padding(.vertical, 12)

@@ -4,36 +4,44 @@
 
 ## Visual World
 
-Anchored directly on the Chiffres app icon (Braun/Swiss precision calculator): warm obsidian graphite in Dark Mode, archival Swiss paper in Light Mode, crisp hairline dividers, tabular financial numerals, and a single **Swiss Vermilion** accent (`#E54328` / `#F2573D`) echoing the icon's solitary `=` key.
+**SBB Timetable & Clock** — adaptive Swiss monochrome precision anchored on the Chiffres app icon: cool alabaster in Light Mode, deep obsidian graphite in Dark Mode, crisp 0.5–1pt hairlines, tabular financial numerals, custom monochrome chrome, and **Swiss Vermilion** (`#D63B22` / `#F2573D`) strictly reserved as a fine precision touch (brand mark `=` key, active navigation rail dot, primary CTA button, and critical overdue alerts).
 
 ## Mode & Platform
 
-- **Mode:** Operate (native iOS & iPadOS 18+ SwiftUI companion app, alongside native macOS 15+ primary app).
-- **Appearance:** Adaptive Dark and Light Mode — both first-class, backed by semantic tokens in `ChiffresIOS/Sources/Theme/ChiffresTheme.swift`.
+- **Mode:** Operate (native macOS 15+ primary desktop app with custom branded monochrome chrome, alongside native iOS & iPadOS 18+ SwiftUI companion app).
+- **Appearance:** Adaptive Light and Dark Mode — both first-class, backed by synchronized semantic tokens in `App/Sources/Theme/ChiffresTheme.swift` and `ChiffresIOS/Sources/Theme/ChiffresTheme.swift`.
 - **UI Language:** Consistent English across all controls and labels; generated PDF documents remain multilingual (FR / EN / DE).
 
 ## Color Tokens
 
 | Token | Light Mode | Dark Mode | Role |
 |---|---|---|---|
-| `ChiffresTheme.vermilion` | `#E54328` | `#F2573D` | Global app tint, primary CTA, active tab, active filter pills, icon `=` key |
-| `ChiffresTheme.canvas` | `#F5F4F0` | `#111214` | Main screen background (warm archival paper / deep Braun graphite) |
-| `ChiffresTheme.surface` | `#FFFFFF` | `#1B1D21` | Primary cards, grouped list rows, secondary action buttons |
-| `ChiffresTheme.surfaceSubtle` | `#EBE9E3` | `#25282E` | Quiet pills, fiscal year badge, subtle nested controls |
-| `ChiffresTheme.hairline` | `#E2DFD7` | `#2D3038` | 0.5 pt precision Swiss borders and dividers |
-| `ChiffresTheme.positive` | `#168A52` | `#34C77B` | Revenue, Paid invoices, Billed time entries, Swiss QR confirmation |
-| `ChiffresTheme.warning` | `#C67A00` | `#F5A623` | Needs Review receipts, Partially Paid invoices |
-| `ChiffresTheme.critical` | `#C92A2A` | `#FF5B5B` | Overdue invoices, destructive actions |
-| `ChiffresTheme.info` | `#3B5B8A` | `#7CA6E8` | Sent invoices, Unbilled time indicator |
+| `ChiffresTheme.vermilion` | `#D63B22` | `#F2573D` | Fine precision accent ONLY: active rail dot, icon `=` key, overdue alerts |
+| `ChiffresTheme.vermilionFill` | `#D63B22` | `#D63B22` | High-contrast white-text primary CTA fill (`.chiffresPrimary`, ≥4.6:1 AA) |
+| `ChiffresTheme.vermilionHover` | `#BF321B` | `#C9341C` | Primary CTA hover / pressed state |
+| `ChiffresTheme.rail` | `#EFEFF2` | `#141417` | Branded custom left navigation rail background |
+| `ChiffresTheme.canvas` | `#F6F6F8` | `#0E0E10` | Main workspace canvas behind elevated cards |
+| `ChiffresTheme.surface` | `#FFFFFF` | `#19191D` | Elevated cards, editor sections, list panes, secondary buttons |
+| `ChiffresTheme.surfaceSubtle` | `#ECECF0` | `#232329` | Quiet pills, hover fills, recessed controls |
+| `ChiffresTheme.selection` | `#FFFFFF` | `#282830` | Active navigation rail pill (elevated monochrome, zero system blue) |
+| `ChiffresTheme.listSelection` | `#EAEAEF` | `#282830` | Active row selection in document & client lists |
+| `ChiffresTheme.hairline` | `#E2E2E7` | `#2A2A32` | 0.5–1pt precision Swiss borders and dividers |
+| `ChiffresTheme.inkPrimary` | `#111114` | `#F4F4F6` | Primary headings, body copy, tabular figures, monochrome links |
+| `ChiffresTheme.inkSecondary` | `#5F606B` | `#9A9BA6` | Secondary labels, client names, toolbar metadata |
+| `ChiffresTheme.inkTertiary` | `#6C6D79` | `#868794` | Section headers, quiet dates, subtle icons (≥4.6:1 AA) |
+| `ChiffresTheme.positive` | `#168A52` | `#34C77B` | 5.5pt status dot on Paid/Redeemed pills, positive financial deltas |
+| `ChiffresTheme.warning` | `#9A5B00` | `#E5A024` | 5.5pt status dot on Needs Review / Partially Paid / Declined pills |
+| `ChiffresTheme.critical` | `#D63B22` | `#F2573D` | Unified with Swiss Vermilion for Overdue invoices & Rejected vouchers |
+| `ChiffresTheme.info` | `#52535E` | `#A1A2AE` | Monochrome slate for Sent / Issued / Unbilled indicators (zero system blue) |
 
 ## Typography
 
-- **Face:** System San Francisco (`SF Pro`) using Dynamic Type text styles (`.largeTitle` through `.caption2`).
-- **Numerals:** `.monospacedDigit()` on every monetary figure, duration, invoice number, and date so columns align cleanly like a Swiss ledger.
+- **Face:** System San Francisco (`SF Pro`) with disciplined weight hierarchy (`.semibold` / `.bold` for titles & totals, `.regular` / `.medium` for rows & fields).
+- **Numerals:** `.monospacedDigit()` on every monetary figure, duration, invoice number, and date so columns align cleanly like a Swiss timetable.
 
 ## Signature Components
 
-- **`ChiffresBrandMark`:** Vector SwiftUI mark mirroring the app icon (dark graphite casing, warm ivory bezel and 3×3 key grid, single Swiss Vermilion `=` key), used in Onboarding and Settings.
-- **Swiss Ledger Summary Card (`IOSDashboardView`):** Replaces equal-weight metric tiles with a single authoritative **Net Profit** figure, a 4 pt proportional Revenue-vs-Expenses bar, and a hairline-divided 3-column breakdown (**Revenue**, **Expenses**, **Unbilled**).
-- **Tactile Action Dock:** Full-width 48 pt+ touch-target action bar (`Scan Receipt` in vermilion, `Log Time` and `Import PDF` on hairline-bordered surfaces).
-- **Native HIG Controls:** Standard `TabView`, `NavigationStack`, `List`, `Form`, `Picker`, and `.buttonStyle(.plain)` on custom interactive rows to prevent accidental tint leakage onto row text.
+- **Custom Branded Monochrome Rail (`ContentView`):** Replaces stock macOS `NavigationSplitView` blue selection with a 224pt adaptive rail (`ChiffresTheme.rail`), `ChiffresBrandMark` header, monochrome nav rows, an elevated monochrome active pill with a 6pt Swiss Vermilion station-clock dot, and a quiet package footer.
+- **Custom Button & Card Grammar (`ChiffresTheme.swift`):** Global `.tint(ChiffresTheme.inkPrimary)` + `.groupBoxStyle(.chiffres)` eliminates system blue and vermilion tint leakage. Explicit button hierarchy: `.chiffresPrimary` (vermilion, once per workspace), `.chiffresSecondary` (monochrome surface + hairline), `.chiffresGhost` (icon/toolbar actions), and `.chiffresLink` (monochrome text with vermilion hover).
+- **Micro-Dot Status Pills (`StatusBadges.swift`):** Replaces rainbow status pills with uniform monochrome pills (`surfaceSubtle` + hairline) carrying a 5.5pt semantic dot; only Overdue / Rejected states carry a vermilion tint.
+- **`ChiffresBrandMark`:** Vector SwiftUI mark mirroring the app icon (graphite casing, warm ivory bezel and 3×3 key grid, single Swiss Vermilion `=` key), shared across macOS rail header, iOS Onboarding, and Settings.

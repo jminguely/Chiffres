@@ -223,7 +223,7 @@ struct ExpensesWorkspaceView: View {
                         Image(systemName: "plus")
                             .fontWeight(.semibold)
                     }
-                    .buttonStyle(.borderedProminent)
+                    .buttonStyle(.chiffresPrimary)
                     .disabled(quickLabel.trimmingCharacters(in: .whitespaces).isEmpty || Decimal.parse(quickAmountText) <= 0)
                     .help("Add reviewed expense")
                 }

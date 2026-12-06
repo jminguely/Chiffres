@@ -1,33 +1,52 @@
 import SwiftUI
 import ChiffresCore
 
+/// Quiet monochrome status micro-pill with a restrained 5.5pt semantic dot.
+/// Only critical/overdue alerts carry a vermilion tint so real problems stand out immediately.
 struct DocumentStatusBadge: View {
     let document: Document
 
     var body: some View {
         let overdue = document.isOverdue()
         let label = overdue ? "Overdue (\(document.daysOverdue())d)" : document.status.displayName
-        let color = badgeColor(overdue: overdue)
+        let dotColor = statusDotColor(overdue: overdue)
 
-        Text(label)
-            .font(.caption.weight(.medium))
-            .padding(.horizontal, 8)
-            .padding(.vertical, 3)
-            .background(color.opacity(0.14), in: Capsule())
-            .foregroundStyle(color)
+        HStack(spacing: 5) {
+            Circle()
+                .fill(dotColor)
+                .frame(width: 5.5, height: 5.5)
+            Text(label)
+                .font(.system(size: 11, weight: .medium))
+                .foregroundStyle(overdue ? ChiffresTheme.critical : ChiffresTheme.inkSecondary)
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 3)
+        .background(
+            overdue ? ChiffresTheme.critical.opacity(0.11) : ChiffresTheme.surfaceSubtle,
+            in: Capsule()
+        )
+        .overlay(
+            Capsule()
+                .strokeBorder(
+                    overdue ? ChiffresTheme.critical.opacity(0.26) : ChiffresTheme.hairline,
+                    lineWidth: 0.75
+                )
+        )
     }
 
-    private func badgeColor(overdue: Bool) -> Color {
-        if overdue { return .red }
+    private func statusDotColor(overdue: Bool) -> Color {
+        if overdue { return ChiffresTheme.critical }
         switch document.status {
-        case .draft: return .secondary
-        case .sent: return .blue
-        case .validated: return .purple
-        case .declined: return .orange
-        case .expired: return .gray
-        case .partiallyPaid: return .orange
-        case .paid: return .green
-        case .cancelled: return .gray
+        case .paid:
+            return ChiffresTheme.positive
+        case .validated:
+            return ChiffresTheme.inkPrimary
+        case .sent:
+            return ChiffresTheme.inkSecondary
+        case .partiallyPaid, .declined:
+            return ChiffresTheme.warning
+        case .draft, .expired, .cancelled:
+            return ChiffresTheme.inkTertiary
         }
     }
 }
@@ -37,22 +56,39 @@ struct VoucherStatusBadge: View {
 
     var body: some View {
         let eff = voucher.effectiveStatus
-        let color = badgeColor(eff)
-        Text(eff.displayName)
-            .font(.caption.weight(.medium))
-            .padding(.horizontal, 8)
-            .padding(.vertical, 3)
-            .background(color.opacity(0.14), in: Capsule())
-            .foregroundStyle(color)
+        let isRejected = eff == .rejected
+        let dotColor = statusDotColor(eff)
+
+        HStack(spacing: 5) {
+            Circle()
+                .fill(dotColor)
+                .frame(width: 5.5, height: 5.5)
+            Text(eff.displayName)
+                .font(.system(size: 11, weight: .medium))
+                .foregroundStyle(isRejected ? ChiffresTheme.critical : ChiffresTheme.inkSecondary)
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 3)
+        .background(
+            isRejected ? ChiffresTheme.critical.opacity(0.11) : ChiffresTheme.surfaceSubtle,
+            in: Capsule()
+        )
+        .overlay(
+            Capsule()
+                .strokeBorder(
+                    isRejected ? ChiffresTheme.critical.opacity(0.26) : ChiffresTheme.hairline,
+                    lineWidth: 0.75
+                )
+        )
     }
 
-    private func badgeColor(_ status: VoucherStatus) -> Color {
+    private func statusDotColor(_ status: VoucherStatus) -> Color {
         switch status {
-        case .pending: return .orange
-        case .issued: return .blue
-        case .redeemed: return .green
-        case .rejected: return .red
-        case .expired: return .gray
+        case .redeemed: return ChiffresTheme.positive
+        case .issued: return ChiffresTheme.inkPrimary
+        case .pending: return ChiffresTheme.warning
+        case .rejected: return ChiffresTheme.critical
+        case .expired: return ChiffresTheme.inkTertiary
         }
     }
 }
@@ -62,32 +98,33 @@ struct KPICardView: View {
     let value: String
     var subtitle: String? = nil
     var icon: String = "chart.bar"
-    var tint: Color = ChiffresTheme.vermilion
+    var tint: Color = ChiffresTheme.inkSecondary
+    var emphasizeAccent: Bool = false
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: 8) {
             HStack {
                 Text(title)
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(.secondary)
-                    .textCase(.uppercase)
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(ChiffresTheme.inkSecondary)
                 Spacer()
                 Image(systemName: icon)
-                    .font(.callout)
-                    .foregroundStyle(tint)
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundStyle(emphasizeAccent ? tint : ChiffresTheme.inkTertiary)
             }
             Text(value)
-                .font(.title2.weight(.bold).monospacedDigit())
+                .font(.system(size: 22, weight: .bold).monospacedDigit())
+                .foregroundStyle(emphasizeAccent ? tint : ChiffresTheme.inkPrimary)
                 .lineLimit(1)
                 .minimumScaleFactor(0.75)
             if let subtitle, !subtitle.isEmpty {
                 Text(subtitle)
                     .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(ChiffresTheme.inkSecondary)
                     .lineLimit(1)
             }
         }
-        .padding(14)
+        .padding(16)
         .frame(maxWidth: .infinity, alignment: .leading)
         .chiffresCard(cornerRadius: 12)
     }

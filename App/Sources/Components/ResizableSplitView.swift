@@ -43,7 +43,7 @@ struct ResizableSplitView<Leading: View, Trailing: View>: View {
 
                 ZStack {
                     Rectangle()
-                        .fill(isHoveringDivider ? Color.accentColor.opacity(0.45) : Color(nsColor: .separatorColor))
+                        .fill(isHoveringDivider ? ChiffresTheme.inkSecondary.opacity(0.5) : ChiffresTheme.hairline)
                         .frame(width: 1)
                 }
                 .frame(width: 7, height: geo.size.height)

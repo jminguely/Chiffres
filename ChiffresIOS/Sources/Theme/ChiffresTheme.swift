@@ -1,44 +1,62 @@
 import SwiftUI
 import UIKit
 
-/// Chiffres adaptive visual system anchored on the app icon:
-/// warm obsidian graphite (Dark), archival Swiss paper (Light), and a single Swiss Vermilion accent.
+/// Chiffres adaptive monochrome visual system — SBB Timetable & Clock discipline:
+/// cool-alabaster (Light), deep obsidian graphite (Dark), crisp hairlines,
+/// and Swiss Vermilion strictly reserved as a fine precision touch.
 enum ChiffresTheme {
     // MARK: - Brand Accent (from the icon's single '=' key)
 
-    /// Primary interactive tint — Swiss Vermilion, tuned for contrast in both Light and Dark Mode.
+    /// Primary interactive accent — Swiss Vermilion, tuned for contrast in both Light and Dark Mode.
     static let vermilion = Color(
-        light: UIColor(red: 0.898, green: 0.263, blue: 0.157, alpha: 1), // #E54328
+        light: UIColor(red: 0.839, green: 0.231, blue: 0.133, alpha: 1), // #D63B22
         dark: UIColor(red: 0.949, green: 0.341, blue: 0.239, alpha: 1)   // #F2573D
     )
 
-    // MARK: - Adaptive Surfaces
+    // MARK: - Adaptive Monochrome Surfaces
 
-    /// Main screen background: warm archival paper in Light Mode, deep Braun graphite in Dark Mode.
+    /// Main screen background: cool alabaster in Light Mode, deep obsidian in Dark Mode.
     static let canvas = Color(
-        light: UIColor(red: 0.961, green: 0.957, blue: 0.941, alpha: 1), // #F5F4F0
-        dark: UIColor(red: 0.067, green: 0.071, blue: 0.078, alpha: 1)   // #111214
+        light: UIColor(red: 0.965, green: 0.965, blue: 0.973, alpha: 1), // #F6F6F8
+        dark: UIColor(red: 0.055, green: 0.055, blue: 0.063, alpha: 1)   // #0E0E10
     )
 
     /// Primary elevated card / row surface.
     static let surface = Color(
         light: UIColor(red: 1.000, green: 1.000, blue: 1.000, alpha: 1), // #FFFFFF
-        dark: UIColor(red: 0.106, green: 0.114, blue: 0.129, alpha: 1)   // #1B1D21
+        dark: UIColor(red: 0.098, green: 0.098, blue: 0.114, alpha: 1)   // #19191D
     )
 
     /// Secondary quiet surface for pills, secondary buttons, and nested strips.
     static let surfaceSubtle = Color(
-        light: UIColor(red: 0.922, green: 0.914, blue: 0.890, alpha: 1), // #EBE9E3
-        dark: UIColor(red: 0.145, green: 0.157, blue: 0.180, alpha: 1)   // #25282E
+        light: UIColor(red: 0.925, green: 0.925, blue: 0.941, alpha: 1), // #ECECF0
+        dark: UIColor(red: 0.137, green: 0.137, blue: 0.161, alpha: 1)   // #232329
     )
 
     /// Precision Swiss hairline border.
     static let hairline = Color(
-        light: UIColor(red: 0.886, green: 0.875, blue: 0.843, alpha: 1), // #E2DFD7
-        dark: UIColor(red: 0.176, green: 0.188, blue: 0.220, alpha: 1)   // #2D3038
+        light: UIColor(red: 0.886, green: 0.886, blue: 0.906, alpha: 1), // #E2E2E7
+        dark: UIColor(red: 0.165, green: 0.165, blue: 0.196, alpha: 1)   // #2A2A32
     )
 
-    // MARK: - Semantic Financial States
+    // MARK: - Monochrome Ink Hierarchy
+
+    static let inkPrimary = Color(
+        light: UIColor(red: 0.067, green: 0.067, blue: 0.078, alpha: 1), // #111114
+        dark: UIColor(red: 0.957, green: 0.957, blue: 0.965, alpha: 1)   // #F4F4F6
+    )
+
+    static let inkSecondary = Color(
+        light: UIColor(red: 0.373, green: 0.376, blue: 0.420, alpha: 1), // #5F606B
+        dark: UIColor(red: 0.604, green: 0.608, blue: 0.651, alpha: 1)   // #9A9BA6
+    )
+
+    static let inkTertiary = Color(
+        light: UIColor(red: 0.424, green: 0.427, blue: 0.475, alpha: 1), // #6C6D79
+        dark: UIColor(red: 0.525, green: 0.529, blue: 0.580, alpha: 1)   // #868794
+    )
+
+    // MARK: - Restrained Semantic Financial States
 
     static let positive = Color(
         light: UIColor(red: 0.086, green: 0.541, blue: 0.322, alpha: 1), // #168A52
@@ -46,18 +64,15 @@ enum ChiffresTheme {
     )
 
     static let warning = Color(
-        light: UIColor(red: 0.776, green: 0.478, blue: 0.000, alpha: 1), // #C67A00
-        dark: UIColor(red: 0.961, green: 0.651, blue: 0.137, alpha: 1)   // #F5A623
+        light: UIColor(red: 0.604, green: 0.357, blue: 0.000, alpha: 1), // #9A5B00
+        dark: UIColor(red: 0.898, green: 0.627, blue: 0.141, alpha: 1)   // #E5A024
     )
 
-    static let critical = Color(
-        light: UIColor(red: 0.788, green: 0.165, blue: 0.165, alpha: 1), // #C92A2A
-        dark: UIColor(red: 1.000, green: 0.357, blue: 0.357, alpha: 1)   // #FF5B5B
-    )
+    static let critical = vermilion
 
     static let info = Color(
-        light: UIColor(red: 0.231, green: 0.357, blue: 0.541, alpha: 1), // #3B5B8A
-        dark: UIColor(red: 0.486, green: 0.651, blue: 0.910, alpha: 1)   // #7CA6E8
+        light: UIColor(red: 0.322, green: 0.325, blue: 0.369, alpha: 1), // #52535E
+        dark: UIColor(red: 0.631, green: 0.635, blue: 0.682, alpha: 1)   // #A1A2AE
     )
 }
 

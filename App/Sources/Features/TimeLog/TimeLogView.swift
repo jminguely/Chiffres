@@ -364,7 +364,7 @@ struct TimeLogView: View {
                 } label: {
                     Label("Bill Selected (\(selectedEntries.count))", systemImage: "doc.badge.plus")
                 }
-                .buttonStyle(.borderedProminent)
+                .buttonStyle(.chiffresPrimary)
                 .disabled(selectedEntries.isEmpty || selectedClientIds.count > 1)
                 .help(selectedClientIds.count > 1
                     ? "Selected entries span multiple clients. Filter or select entries for one client to bill together."
@@ -432,7 +432,7 @@ struct TimeLogView: View {
                         .onSubmit { addSession() }
 
                     Button("Log Session") { addSession() }
-                        .buttonStyle(.borderedProminent)
+                        .buttonStyle(.chiffresPrimary)
                         .disabled(selectedClientId.isEmpty
                             || descriptionText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                             || quickAddParsedSeconds == nil)
@@ -659,7 +659,7 @@ struct TimeLogView: View {
                                 .font(.caption.monospacedDigit())
                         }
                     }
-                    .buttonStyle(.link)
+                    .buttonStyle(.chiffresLink)
                     .frame(width: 84, alignment: .trailing)
                     .help("Open linked invoice")
                 }
@@ -893,7 +893,7 @@ struct TimeLogView: View {
                         appState.errorAlertMessage = error.localizedDescription
                     }
                 }
-                .buttonStyle(.borderedProminent)
+                .buttonStyle(.chiffresPrimary)
                 .keyboardShortcut(.defaultAction)
                 .disabled(entries.isEmpty || uniqueClients.count > 1)
             }

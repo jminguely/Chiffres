@@ -40,7 +40,7 @@ struct GrandTotalMigrationSheet: View {
                     Spacer()
                     Button("Choose .grandtotal...") { chooseBundle() }
                     Button("Analyze Changes") { runPreview() }
-                        .buttonStyle(.borderedProminent)
+                        .buttonStyle(.chiffresPrimary)
                         .disabled(bundleURL == nil || isAnalyzing)
                 }
                 .padding(6)
@@ -148,7 +148,7 @@ struct GrandTotalMigrationSheet: View {
                 Text("Importing...").font(.callout)
             }
             Button("Apply Migration") { runApply() }
-                .buttonStyle(.borderedProminent)
+                .buttonStyle(.chiffresPrimary)
                 .disabled(isApplying || (preview.totalNew == 0 && preview.totalUpdates == 0 && overwriteIds.isEmpty))
         }
     }
@@ -205,7 +205,7 @@ struct GrandTotalMigrationSheet: View {
         HStack {
             Spacer()
             Button("Done") { dismiss() }
-                .buttonStyle(.borderedProminent)
+                .buttonStyle(.chiffresPrimary)
         }
     }
 

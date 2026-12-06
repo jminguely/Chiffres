@@ -114,8 +114,7 @@ struct VouchersView: View {
                     } label: {
                         Label("New", systemImage: "plus")
                     }
-                    .buttonStyle(.borderedProminent)
-                    .controlSize(.small)
+                    .buttonStyle(.chiffresPrimaryCompact)
                 }
 
                 TextField("Search code, buyer, recipient, service...", text: $searchText)
@@ -304,7 +303,7 @@ struct VouchersView: View {
                     } label: {
                         Label("Accept & Issue", systemImage: "checkmark.seal")
                     }
-                    .buttonStyle(.borderedProminent)
+                    .buttonStyle(.chiffresPrimary)
                 }
 
                 Button {

@@ -20,7 +20,7 @@ struct CatalogView: View {
                         .font(.headline)
                     Spacer()
                     Button { addNew() } label: { Label("New", systemImage: "plus") }
-                        .buttonStyle(.borderedProminent).controlSize(.small)
+                        .buttonStyle(.chiffresPrimaryCompact)
                 }
                 .padding(14)
                 Divider()
@@ -49,7 +49,7 @@ struct CatalogView: View {
                         Text(item.title.isEmpty ? "Catalog Item" : item.title).font(.title2.weight(.semibold))
                         Spacer()
                         Button("Delete", role: .destructive) { deleteSelected() }
-                        Button("Save") { saveSelected() }.buttonStyle(.borderedProminent)
+                        Button("Save") { saveSelected() }.buttonStyle(.chiffresPrimary)
                     }
 
                     Form {

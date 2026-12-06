@@ -1,0 +1,33 @@
+{
+  "schema": 1,
+  "world": "SBB Timetable & Clock",
+  "mode": "operate",
+  "platforms": ["macos", "ios"],
+  "tokens": {
+    "color": {
+      "vermilion": { "light": "#D63B22", "dark": "#F2573D" },
+      "vermilionFill": { "light": "#D63B22", "dark": "#D63B22" },
+      "vermilionHover": { "light": "#BF321B", "dark": "#C9341C" },
+      "rail": { "light": "#EFEFF2", "dark": "#141417" },
+      "canvas": { "light": "#F6F6F8", "dark": "#0E0E10" },
+      "surface": { "light": "#FFFFFF", "dark": "#19191D" },
+      "surfaceSubtle": { "light": "#ECECF0", "dark": "#232329" },
+      "selection": { "light": "#FFFFFF", "dark": "#282830" },
+      "listSelection": { "light": "#EAEAEF", "dark": "#282830" },
+      "hairline": { "light": "#E2E2E7", "dark": "#2A2A32" },
+      "inkPrimary": { "light": "#111114", "dark": "#F4F4F6" },
+      "inkSecondary": { "light": "#5F606B", "dark": "#9A9BA6" },
+      "inkTertiary": { "light": "#6C6D79", "dark": "#868794" },
+      "positive": { "light": "#168A52", "dark": "#34C77B" },
+      "warning": { "light": "#9A5B00", "dark": "#E5A024" },
+      "critical": { "light": "#D63B22", "dark": "#F2573D" },
+      "info": { "light": "#52535E", "dark": "#A1A2AE" }
+    }
+  },
+  "sources": [
+    "App/Sources/Theme/ChiffresTheme.swift",
+    "App/Sources/ContentView.swift",
+    "App/Sources/Components/StatusBadges.swift",
+    "ChiffresIOS/Sources/Theme/ChiffresTheme.swift"
+  ]
+}

@@ -22,7 +22,7 @@ struct RecurringTemplatesView: View {
                         .font(.headline)
                     Spacer()
                     Button { createNew() } label: { Label("New", systemImage: "plus") }
-                        .buttonStyle(.borderedProminent).controlSize(.small)
+                        .buttonStyle(.chiffresPrimaryCompact)
                 }
                 .padding(14)
                 Divider()
@@ -82,7 +82,7 @@ struct RecurringTemplatesView: View {
                                 .buttonStyle(.bordered)
                             Button("Delete", role: .destructive) { deleteSelected() }
                             Button("Save") { saveSelected() }
-                                .buttonStyle(.borderedProminent)
+                                .buttonStyle(.chiffresPrimary)
                         }
 
                         GroupBox("Schedule & Billing Settings") {

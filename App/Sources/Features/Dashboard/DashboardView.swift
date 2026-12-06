@@ -22,7 +22,7 @@ struct DashboardView: View {
                         Button("Review in Expenses") {
                             appState.selectedSection = .expenses
                         }
-                        .controlSize(.small)
+                        .buttonStyle(.chiffresSecondaryCompact)
                     }
                     .padding(12)
                     .background(ChiffresTheme.warning.opacity(0.10), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
@@ -36,29 +36,27 @@ struct DashboardView: View {
                             title: "Pending Payments",
                             value: SwissFormat.amount(dash.pendingTotalCHF, currency: "CHF"),
                             subtitle: "\(dash.pendingInvoices.count) open invoice(s)",
-                            icon: "clock.badge.exclamationmark",
-                            tint: ChiffresTheme.info
+                            icon: "clock.badge.exclamationmark"
                         )
                         KPICardView(
                             title: "Overdue Invoices",
                             value: SwissFormat.amount(dash.overdueTotalCHF, currency: "CHF"),
                             subtitle: dash.overdueInvoices.isEmpty ? "All caught up" : "\(dash.overdueInvoices.count) invoice(s) past due",
                             icon: "exclamationmark.triangle.fill",
-                            tint: dash.overdueInvoices.isEmpty ? ChiffresTheme.positive : ChiffresTheme.critical
+                            tint: ChiffresTheme.critical,
+                            emphasizeAccent: !dash.overdueInvoices.isEmpty
                         )
                         KPICardView(
                             title: "YTD Revenue (\(dash.year))",
                             value: SwissFormat.amount(dash.ytdIncomeCHF, currency: "CHF"),
                             subtitle: "Prev year: \(SwissFormat.amount(dash.previousYearIncomeCHF, currency: "CHF"))",
-                            icon: "arrow.down.left.circle.fill",
-                            tint: ChiffresTheme.positive
+                            icon: "arrow.down.left.circle.fill"
                         )
                         KPICardView(
                             title: "YTD Net Profit (\(dash.year))",
                             value: SwissFormat.amount(dash.ytdNetProfitCHF, currency: "CHF"),
                             subtitle: "Expenses: \(SwissFormat.amount(dash.ytdExpensesCHF, currency: "CHF"))",
-                            icon: "chart.line.uptrend.xyaxis",
-                            tint: ChiffresTheme.vermilion
+                            icon: "chart.line.uptrend.xyaxis"
                         )
                         if dash.activeVouchersCount > 0 || dash.redeemedVouchersCount > 0 {
                             Button {
@@ -68,8 +66,7 @@ struct DashboardView: View {
                                     title: "Active Vouchers",
                                     value: SwissFormat.amount(dash.activeVouchersCHF, currency: "CHF"),
                                     subtitle: "\(dash.activeVouchersCount) open (\(dash.pendingVouchersCount) pending) • \(dash.redeemedVouchersCount) used",
-                                    icon: "giftcard",
-                                    tint: .teal
+                                    icon: "giftcard"
                                 )
                             }
                             .buttonStyle(.plain)
@@ -138,19 +135,21 @@ struct DashboardView: View {
             } label: {
                 Label("Export \(String(appState.selectedYear))", systemImage: "folder.badge.plus")
             }
+            .buttonStyle(.chiffresSecondary)
 
             Button {
                 appState.createQuickDocument(kind: .estimate)
             } label: {
                 Label("Estimate", systemImage: "plus")
             }
+            .buttonStyle(.chiffresSecondary)
 
             Button {
                 appState.createQuickDocument(kind: .invoice)
             } label: {
                 Label("Invoice", systemImage: "plus")
             }
-            .buttonStyle(.borderedProminent)
+            .buttonStyle(.chiffresPrimary)
         }
     }
 
@@ -206,13 +205,13 @@ struct DashboardView: View {
                         .font(.headline)
                     Spacer()
                     Button("View All") { appState.selectedSection = .estimates }
-                        .buttonStyle(.link)
-                        .font(.caption)
+                        .buttonStyle(.chiffresLink)
+                        .font(.caption.weight(.medium))
                 }
 
-                pipelineRow(title: "Drafted", count: dash.draftEstimates.count, amount: dash.draftEstimatesCHF, color: .secondary)
-                pipelineRow(title: "Sent (Awaiting Reply)", count: dash.sentEstimates.count, amount: dash.sentEstimatesCHF, color: .blue)
-                pipelineRow(title: "Validated (Ready to Bill)", count: dash.validatedEstimates.count, amount: dash.validatedEstimatesCHF, color: .purple)
+                pipelineRow(title: "Drafted", count: dash.draftEstimates.count, amount: dash.draftEstimatesCHF, color: ChiffresTheme.inkTertiary)
+                pipelineRow(title: "Sent (Awaiting Reply)", count: dash.sentEstimates.count, amount: dash.sentEstimatesCHF, color: ChiffresTheme.inkSecondary)
+                pipelineRow(title: "Validated (Ready to Bill)", count: dash.validatedEstimates.count, amount: dash.validatedEstimatesCHF, color: ChiffresTheme.inkPrimary)
 
                 Divider()
 
@@ -228,7 +227,7 @@ struct DashboardView: View {
                                 appState.selectedSection = .estimates
                                 appState.selectedDocumentId = est.id
                             }
-                            .buttonStyle(.link)
+                            .buttonStyle(.chiffresLink)
                             .lineLimit(1)
                             Spacer()
                             Text(SwissFormat.amount(est.totalDecimal, currency: est.currencyCode))
@@ -262,13 +261,13 @@ struct DashboardView: View {
                         .font(.headline)
                     Spacer()
                     Button("View All") { appState.selectedSection = .invoices }
-                        .buttonStyle(.link)
-                        .font(.caption)
+                        .buttonStyle(.chiffresLink)
+                        .font(.caption.weight(.medium))
                 }
 
                 if dash.pendingInvoices.isEmpty {
                     Label("All sent invoices are paid!", systemImage: "checkmark.circle.fill")
-                        .foregroundStyle(.green)
+                        .foregroundStyle(ChiffresTheme.positive)
                         .padding(.vertical, 12)
                 } else {
                     VStack(spacing: 8) {
@@ -278,7 +277,7 @@ struct DashboardView: View {
                                     appState.selectedSection = .invoices
                                     appState.selectedDocumentId = inv.id
                                 }
-                                .buttonStyle(.link)
+                                .buttonStyle(.chiffresLink)
                                 .font(.callout.weight(.semibold).monospacedDigit())
 
                                 VStack(alignment: .leading, spacing: 1) {
@@ -288,7 +287,7 @@ struct DashboardView: View {
                                     if let due = inv.dueDate {
                                         Text("Due \(SwissFormat.date(due))")
                                             .font(.caption2)
-                                            .foregroundStyle(inv.isOverdue() ? .red : .secondary)
+                                            .foregroundStyle(inv.isOverdue() ? ChiffresTheme.critical : ChiffresTheme.inkSecondary)
                                     }
                                 }
                                 Spacer()
@@ -296,8 +295,7 @@ struct DashboardView: View {
                                 Text(SwissFormat.amount(inv.balanceDecimal, currency: inv.currencyCode))
                                     .font(.callout.weight(.semibold).monospacedDigit())
                                 Button("Mark Paid") { quickMarkPaid(inv) }
-                                    .buttonStyle(.bordered)
-                                    .controlSize(.small)
+                                    .buttonStyle(.chiffresSecondaryCompact)
                             }
                             Divider()
                         }
@@ -318,8 +316,8 @@ struct DashboardView: View {
                         .font(.headline)
                     Spacer()
                     Button("Open Time Log") { appState.selectedSection = .timeLog }
-                        .buttonStyle(.link)
-                        .font(.caption)
+                        .buttonStyle(.chiffresLink)
+                        .font(.caption.weight(.medium))
                 }
 
                 HStack {
@@ -367,8 +365,8 @@ struct DashboardView: View {
                         .font(.headline)
                     Spacer()
                     Button("Manage") { appState.selectedSection = .recurring }
-                        .buttonStyle(.link)
-                        .font(.caption)
+                        .buttonStyle(.chiffresLink)
+                        .font(.caption.weight(.medium))
                 }
 
                 if dash.upcomingRecurring.isEmpty {
@@ -383,7 +381,7 @@ struct DashboardView: View {
                                 Text(tmpl.name).font(.callout.weight(.medium))
                                 Text("\(appState.clientName(for: tmpl.clientId)) • Due \(SwissFormat.date(tmpl.nextDueDate))")
                                     .font(.caption2)
-                                    .foregroundStyle(tmpl.nextDueDate < Date() ? .orange : .secondary)
+                                    .foregroundStyle(tmpl.nextDueDate < Date() ? ChiffresTheme.warning : ChiffresTheme.inkSecondary)
                             }
                             Spacer()
                             Text(SwissFormat.amount(tmpl.estimatedTotal, currency: tmpl.currencyCode))
@@ -391,8 +389,7 @@ struct DashboardView: View {
                             Button("Generate Draft") {
                                 generateRecurring(tmpl)
                             }
-                            .buttonStyle(.bordered)
-                            .controlSize(.small)
+                            .buttonStyle(.chiffresSecondaryCompact)
                         }
                     }
                 }
@@ -431,7 +428,7 @@ struct DashboardView: View {
                                 GeometryReader { geo in
                                     ZStack(alignment: .leading) {
                                         Capsule().fill(ChiffresTheme.surfaceSubtle)
-                                        Capsule().fill(ChiffresTheme.vermilion.opacity(0.85))
+                                        Capsule().fill(ChiffresTheme.inkPrimary.opacity(0.85))
                                             .frame(width: max(4, geo.size.width * CGFloat(client.sharePercent / 100.0)))
                                     }
                                 }

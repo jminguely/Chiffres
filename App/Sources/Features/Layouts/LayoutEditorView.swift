@@ -105,7 +105,7 @@ struct LayoutEditorView: View {
                             Spacer()
                             Button("Duplicate") { duplicateSelected() }
                             Button("Save Layout") { saveCurrentLayout() }
-                                .buttonStyle(.borderedProminent)
+                                .buttonStyle(.chiffresPrimary)
                         }
                         .padding(.horizontal, 14)
                         .padding(.vertical, 12)

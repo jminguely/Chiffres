@@ -26,7 +26,7 @@ struct SettingsView: View {
                     } label: {
                         Label("Import / Sync GrandTotal...", systemImage: "arrow.triangle.2.circlepath")
                     }
-                    .buttonStyle(.borderedProminent)
+                    .buttonStyle(.chiffresPrimary)
                 }
 
                 // Software Updates
@@ -55,7 +55,7 @@ struct SettingsView: View {
                             Spacer()
                             if appState.updates.stagedVersion != nil {
                                 Button("Restart to Update") { appState.updates.restartToUpdate() }
-                                    .buttonStyle(.borderedProminent)
+                                    .buttonStyle(.chiffresPrimary)
                             }
                             Button("Check Now") { appState.updates.checkForUpdates() }
                                 .disabled(!appState.updates.canCheckForUpdates)
@@ -162,7 +162,7 @@ struct SettingsView: View {
                         HStack {
                             Spacer()
                             Button("Save Profile") { saveProfile() }
-                                .buttonStyle(.borderedProminent)
+                                .buttonStyle(.chiffresPrimary)
                         }
                     }
                     .padding(6)
@@ -231,7 +231,7 @@ struct SettingsView: View {
                                 SecureField("rk_live_... or rk_test_...", text: $stripeKeyInput)
                                     .textFieldStyle(.roundedBorder)
                                 Button("Save Key") { saveStripeKey() }
-                                    .buttonStyle(.borderedProminent)
+                                    .buttonStyle(.chiffresPrimary)
                                     .disabled(stripeKeyInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                                 if stripeKeySaved {
                                     Button("Remove Key", role: .destructive) { removeStripeKey() }
@@ -286,7 +286,7 @@ struct SettingsView: View {
                         HStack {
                             Spacer()
                             Button("Save Voucher & Sync Settings") { saveProfile() }
-                                .buttonStyle(.borderedProminent)
+                                .buttonStyle(.chiffresPrimary)
                         }
                     }
                     .padding(6)

@@ -33,10 +33,12 @@ struct ClientsAndProjectsView: View {
             VStack(spacing: 0) {
                 VStack(spacing: 8) {
                     HStack {
-                        Text("Clients (\(filteredClients.count))").font(.headline)
+                        Text("Clients (\(filteredClients.count))")
+                            .font(.headline)
+                            .foregroundStyle(ChiffresTheme.inkPrimary)
                         Spacer()
                         Button { addNewClient() } label: { Label("New", systemImage: "plus") }
-                            .buttonStyle(.borderedProminent).controlSize(.small)
+                            .buttonStyle(.chiffresPrimaryCompact)
                     }
                     TextField("Search clients...", text: $searchText)
                         .textFieldStyle(.roundedBorder)
@@ -46,25 +48,57 @@ struct ClientsAndProjectsView: View {
                 }
                 .padding(14)
 
-                Divider()
+                Rectangle()
+                    .fill(ChiffresTheme.hairline)
+                    .frame(height: 1)
 
-                List(filteredClients, selection: $selectedClientId) { client in
-                    VStack(alignment: .leading, spacing: 2) {
-                        HStack {
-                            Text(client.displayName).fontWeight(.medium)
-                            if client.archived {
-                                Text("Archived").font(.caption2).foregroundStyle(.secondary)
+                ScrollView {
+                    LazyVStack(spacing: 2) {
+                        ForEach(filteredClients) { client in
+                            let isSelected = selectedClientId == client.id
+                            VStack(alignment: .leading, spacing: 3) {
+                                HStack {
+                                    Text(client.displayName)
+                                        .font(.system(size: 13, weight: isSelected ? .semibold : .medium))
+                                        .foregroundStyle(ChiffresTheme.inkPrimary)
+                                        .lineLimit(2)
+                                    if client.archived {
+                                        Text("Archived")
+                                            .font(.caption2)
+                                            .foregroundStyle(ChiffresTheme.inkTertiary)
+                                    }
+                                }
+                                if !client.city.isEmpty {
+                                    Text("\(client.zip) \(client.city)")
+                                        .font(.caption)
+                                        .foregroundStyle(ChiffresTheme.inkSecondary)
+                                }
+                            }
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 9)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .background(
+                                isSelected ? ChiffresTheme.listSelection : Color.clear,
+                                in: RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            )
+                            .contentShape(Rectangle())
+                            .onTapGesture {
+                                selectedClientId = client.id
+                            }
+
+                            if !isSelected {
+                                Rectangle()
+                                    .fill(ChiffresTheme.hairline.opacity(0.6))
+                                    .frame(height: 0.5)
+                                    .padding(.horizontal, 12)
                             }
                         }
-                        if !client.city.isEmpty {
-                            Text("\(client.zip) \(client.city)").font(.caption).foregroundStyle(.secondary)
-                        }
                     }
-                    .padding(.vertical, 2)
-                    .tag(client.id)
+                    .padding(8)
                 }
-                .listStyle(.inset)
+                .background(ChiffresTheme.surface)
             }
+            .background(ChiffresTheme.surface)
         } trailing: {
             // Right: Client Details + Projects + Document History
             if let client = draftClient {
@@ -79,8 +113,11 @@ struct ClientsAndProjectsView: View {
                             }
                             Spacer()
                             Button("New Estimate") { createDocForClient(.estimate, clientId: client.id) }
+                                .buttonStyle(.chiffresSecondary)
                             Button("New Invoice") { createDocForClient(.invoice, clientId: client.id) }
-                            Button("Save Client") { saveDraftClient() }.buttonStyle(.borderedProminent)
+                                .buttonStyle(.chiffresSecondary)
+                            Button("Save Client") { saveDraftClient() }
+                                .buttonStyle(.chiffresPrimary)
                         }
 
                         GroupBox("Contact & Billing Info") {
@@ -134,6 +171,7 @@ struct ClientsAndProjectsView: View {
                                     TextField("New project name...", text: $newProjectName)
                                         .textFieldStyle(.roundedBorder)
                                     Button("Add Project") { addProject(for: client.id) }
+                                        .buttonStyle(.chiffresSecondary)
                                         .disabled(newProjectName.trimmingCharacters(in: .whitespaces).isEmpty)
                                 }
                                 ForEach(clientProjects) { proj in
@@ -166,7 +204,8 @@ struct ClientsAndProjectsView: View {
                                                 appState.selectedSection = (d.kind == .estimate) ? .estimates : .invoices
                                                 appState.selectedDocumentId = d.id
                                             }
-                                            .buttonStyle(.link)
+                                            .buttonStyle(.chiffresLink)
+                                            .font(.callout.weight(.semibold).monospacedDigit())
                                             Text(SwissFormat.date(d.issueDate)).font(.caption).foregroundStyle(.secondary)
                                             Text(d.title).font(.caption).foregroundStyle(.secondary).lineLimit(1)
                                             Spacer()
@@ -179,8 +218,9 @@ struct ClientsAndProjectsView: View {
                             }
                         }
                     }
-                    .padding(16)
+                    .padding(20)
                 }
+                .background(ChiffresTheme.canvas)
             } else {
                 ContentUnavailableView("Select a Client", systemImage: "person.2")
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
