@@ -235,4 +235,55 @@ struct VoucherAndStripeTests {
         let a4Bounds = try #require(a4Doc.page(at: 0)?.bounds(for: .mediaBox))
         #expect(abs(a4Bounds.height - 841.89) < 1.0)
     }
+
+    @Test("Voucher clientId linking, fallback matching by buyer/recipient, and Stripe auto-link")
+    func voucherClientLinkingAndMatching() throws {
+        let db = try ChiffresDatabase.inMemory()
+        let store = ChiffresStore(database: db)
+
+        let marie = Client(firstName: "Marie", lastName: "Dupont", email: "Marie@Example.ch")
+        let paul = Client(firstName: "Paul", lastName: "Martin", email: "paul@example.ch")
+        try store.saveClient(marie, markLocallyModified: false)
+        try store.saveClient(paul, markLocallyModified: false)
+
+        // 1. Explicit clientId link via createManualVoucher
+        let explicit = try store.createManualVoucher(
+            clientId: marie.id,
+            buyerName: "Someone Else",
+            buyerEmail: "other@example.ch",
+            recipientName: "Paul Martin"
+        )
+        #expect(explicit.clientId == marie.id)
+        #expect(explicit.clientMatchRole(for: marie) == .linked)
+        // Explicit link isolates voucher from other clients even if recipientName matches
+        #expect(explicit.clientMatchRole(for: paul) == nil)
+
+        // 2. Fallback matching on unlinked voucher (email, buyerName, recipientName)
+        let unlinkedEmail = Voucher(buyerName: "Other", buyerEmail: "marie@example.ch", recipientName: "Paul Martin")
+        #expect(unlinkedEmail.clientMatchRole(for: marie) == .buyer)
+        #expect(unlinkedEmail.clientMatchRole(for: paul) == .recipient)
+
+        let unlinkedDiacritic = Voucher(buyerName: "  márié   dupont ", buyerEmail: "")
+        #expect(unlinkedDiacritic.clientMatchRole(for: marie) == .buyer)
+        #expect(unlinkedDiacritic.clientMatchRole(for: paul) == nil)
+
+        // 3. Stripe sync auto-links unambiguous client email
+        let intent = StripePaymentIntentDTO(
+            id: "pi_client_link_1",
+            status: "succeeded",
+            amount: 10000,
+            amount_received: 10000,
+            created: 1_765_000_000,
+            metadata: [
+                "customerEmail": "MARIE@example.ch",
+                "customerName": "Marie Dupont",
+                "voucherType": "amount",
+                "deliveryType": "print-at-home"
+            ]
+        )
+        let report = try StripeVoucherSyncService.importIntents([intent], into: store)
+        #expect(report.insertedVouchersCount == 1)
+        let synced = try store.fetchVouchers().first(where: { $0.stripePaymentIntentId == "pi_client_link_1" })
+        #expect(synced?.clientId == marie.id)
+    }
 }

@@ -71,6 +71,7 @@ final class AppState {
     var selectedSection: SidebarSection = .dashboard
     var selectedYear: Int = Calendar.current.component(.year, from: Date())
     var selectedDocumentId: String?
+    var selectedVoucherId: String?
     var globalSearchText: String = ""
 
     // Loaded state
@@ -412,6 +413,7 @@ final class AppState {
         do {
             let created = try store.createManualVoucher()
             reloadAll()
+            selectedVoucherId = created.id
             selectedSection = .vouchers
             showToast("Created voucher \(created.code)")
         } catch {

@@ -66,12 +66,33 @@ struct VouchersView: View {
             }
         }
         .onAppear {
-            if selectedVoucherId == nil {
+            if let deepLinked = appState.selectedVoucherId,
+               appState.vouchers.contains(where: { $0.id == deepLinked }) {
+                if !filteredVouchers.contains(where: { $0.id == deepLinked }) {
+                    filter = .all
+                    searchText = ""
+                }
+                selectedVoucherId = deepLinked
+            } else if selectedVoucherId == nil {
                 selectedVoucherId = filteredVouchers.first?.id
             }
             loadSelectedVoucher()
         }
-        .onChange(of: selectedVoucherId) { _, _ in loadSelectedVoucher() }
+        .onChange(of: appState.selectedVoucherId) { _, newValue in
+            guard let newValue, newValue != selectedVoucherId,
+                  appState.vouchers.contains(where: { $0.id == newValue }) else { return }
+            if !filteredVouchers.contains(where: { $0.id == newValue }) {
+                filter = .all
+                searchText = ""
+            }
+            selectedVoucherId = newValue
+        }
+        .onChange(of: selectedVoucherId) { _, newValue in
+            if appState.selectedVoucherId != newValue {
+                appState.selectedVoucherId = newValue
+            }
+            loadSelectedVoucher()
+        }
         .onChange(of: appState.vouchers) { _, _ in
             if let sid = selectedVoucherId, let updated = appState.vouchers.first(where: { $0.id == sid }) {
                 if draft?.id != updated.id || draft?.updatedAt != updated.updatedAt {
@@ -415,6 +436,30 @@ struct VouchersView: View {
                     }
 
                     EditorSection("People") {
+                        EditorField("Linked Client") {
+                            Picker("", selection: Binding<String>(
+                                get: { draft?.clientId ?? "" },
+                                set: { newId in
+                                    let resolved = newId.isEmpty ? nil : newId
+                                    draft?.clientId = resolved
+                                    if let resolved, let client = appState.clients.first(where: { $0.id == resolved }) {
+                                        if (draft?.buyerName ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                                            draft?.buyerName = client.displayName
+                                        }
+                                        if (draft?.buyerEmail ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                                           !client.email.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                                            draft?.buyerEmail = client.email
+                                        }
+                                    }
+                                }
+                            )) {
+                                Text("None (unlinked)").tag("")
+                                ForEach(appState.clients.filter { !$0.archived || $0.id == draft?.clientId }) { client in
+                                    Text(client.displayName).tag(client.id)
+                                }
+                            }
+                            .labelsHidden()
+                        }
                         HStack(alignment: .top, spacing: 12) {
                             EditorField("For (recipient)") {
                                 TextField("Optional recipient name", text: binding(\.recipientName))

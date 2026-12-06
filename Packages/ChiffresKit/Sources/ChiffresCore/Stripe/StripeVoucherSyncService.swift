@@ -182,6 +182,19 @@ public enum StripeVoucherSyncService {
             let profile = try BusinessProfile.fetchOne(db) ?? BusinessProfile()
             let existingIds = Set(try Voucher.fetchAll(db).compactMap(\.stripePaymentIntentId))
 
+            // Build unambiguous email -> clientId lookup for auto-linking Stripe buyers to existing clients
+            let allClients = try Client.fetchAll(db)
+            var emailBuckets: [String: [String]] = [:]
+            for client in allClients {
+                let normalized = client.email.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+                if !normalized.isEmpty {
+                    emailBuckets[normalized, default: []].append(client.id)
+                }
+            }
+            let uniqueClientIdByEmail: [String: String] = emailBuckets.compactMapValues { ids in
+                ids.count == 1 ? ids[0] : nil
+            }
+
             for intent in chronological {
                 // 1. Ignore abandoned/incomplete intents (e.g. requires_payment_method)
                 guard intent.status.lowercased() == "succeeded" else {
@@ -253,8 +266,11 @@ public enum StripeVoucherSyncService {
                 )
                 let code = try ChiffresStore.allocateVoucherCode(db: db, forDate: purchaseDate)
 
+                let matchedClientId = uniqueClientIdByEmail[customerEmail.lowercased()]
+
                 let voucher = Voucher(
                     code: code,
+                    clientId: matchedClientId,
                     source: .stripe,
                     status: .pending,
                     voucherType: voucherType,

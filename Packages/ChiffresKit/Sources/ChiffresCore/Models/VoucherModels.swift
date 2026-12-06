@@ -79,6 +79,7 @@ public struct Voucher: Codable, Hashable, Sendable, Identifiable, FetchableRecor
 
     public var id: String
     public var code: String
+    public var clientId: String?
     public var source: VoucherSource
     public var status: VoucherStatus
     public var voucherType: VoucherType
@@ -117,6 +118,7 @@ public struct Voucher: Codable, Hashable, Sendable, Identifiable, FetchableRecor
     public init(
         id: String = UUID().uuidString,
         code: String = "",
+        clientId: String? = nil,
         source: VoucherSource = .manual,
         status: VoucherStatus = .issued,
         voucherType: VoucherType = .amount,
@@ -151,6 +153,7 @@ public struct Voucher: Codable, Hashable, Sendable, Identifiable, FetchableRecor
     ) {
         self.id = id
         self.code = code
+        self.clientId = clientId
         self.source = source
         self.status = status
         self.voucherType = voucherType
@@ -215,6 +218,65 @@ public struct Voucher: Codable, Hashable, Sendable, Identifiable, FetchableRecor
 
     public var countsAsAccountingRevenue: Bool {
         isPaid && !archived && status != .rejected && amountPaidDecimal > 0
+    }
+
+    /// How a voucher relates to a given `Client`: explicit foreign key first,
+    /// then fallback matching by buyer email, buyer name, or recipient name.
+    public func clientMatchRole(for client: Client) -> VoucherClientMatchRole? {
+        if let linkedId = clientId, !linkedId.isEmpty {
+            return linkedId == client.id ? .linked : nil
+        }
+
+        let clientEmail = Self.normalizedEmail(client.email)
+        let vEmail = Self.normalizedEmail(buyerEmail)
+        if !clientEmail.isEmpty && !vEmail.isEmpty && clientEmail == vEmail {
+            return .buyer
+        }
+
+        let clientNames = Set(
+            [client.organization, client.contactFullName, client.displayName]
+                .map(Self.normalizedName)
+                .filter { !$0.isEmpty && $0 != "unnamed client" }
+        )
+        guard !clientNames.isEmpty else { return nil }
+
+        let vBuyer = Self.normalizedName(buyerName)
+        if !vBuyer.isEmpty && clientNames.contains(vBuyer) {
+            return .buyer
+        }
+
+        let vRecipient = Self.normalizedName(recipientName)
+        if !vRecipient.isEmpty && clientNames.contains(vRecipient) {
+            return .recipient
+        }
+
+        return nil
+    }
+
+    private static func normalizedEmail(_ raw: String) -> String {
+        raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+    }
+
+    private static func normalizedName(_ raw: String) -> String {
+        raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            .folding(options: [.diacriticInsensitive, .caseInsensitive], locale: .current)
+            .components(separatedBy: .whitespacesAndNewlines)
+            .filter { !$0.isEmpty }
+            .joined(separator: " ")
+    }
+}
+
+public enum VoucherClientMatchRole: String, Hashable, Sendable {
+    case linked
+    case buyer
+    case recipient
+
+    public var badgeLabel: String? {
+        switch self {
+        case .linked: return nil
+        case .buyer: return "Buyer"
+        case .recipient: return "Recipient"
+        }
     }
 }
 

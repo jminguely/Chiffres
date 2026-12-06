@@ -1650,6 +1650,7 @@ public final class ChiffresStore: Sendable {
 
     /// Creates a new manual voucher using profile defaults and allocates the next voucher code.
     public func createManualVoucher(
+        clientId: String? = nil,
         voucherType: VoucherType = .amount,
         valueCHF: Decimal = 100,
         serviceName: String = "",
@@ -1657,6 +1658,7 @@ public final class ChiffresStore: Sendable {
         buyerEmail: String = "",
         recipientName: String = "",
         deliveryType: VoucherDeliveryType = .printAtHome,
+        language: DocumentLanguage = .fr,
         purchaseDate: Date = Date()
     ) throws -> Voucher {
         try database.dbQueue.write { db in
@@ -1666,6 +1668,7 @@ public final class ChiffresStore: Sendable {
             let validUntil = Calendar.current.date(byAdding: .month, value: max(1, profile.defaultVoucherValidityMonths), to: purchaseDate)
             let voucher = Voucher(
                 code: code,
+                clientId: clientId,
                 source: .manual,
                 status: .issued,
                 voucherType: voucherType,
@@ -1682,7 +1685,7 @@ public final class ChiffresStore: Sendable {
                 purchaseDate: purchaseDate,
                 validUntil: validUntil,
                 layoutId: profile.defaultVoucherLayoutId ?? DefaultVoucherLayouts.a5LandscapeId,
-                language: .fr
+                language: language
             )
             try voucher.insert(db)
             return voucher

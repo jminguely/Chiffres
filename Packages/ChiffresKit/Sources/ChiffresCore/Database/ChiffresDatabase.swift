@@ -578,6 +578,13 @@ public final class ChiffresDatabase: Sendable {
             }
         }
 
+        migrator.registerMigration("v7_voucher_client_link") { db in
+            try db.alter(table: "vouchers") { t in
+                t.add(column: "clientId", .text).references("clients", onDelete: .setNull)
+            }
+            try db.create(index: "idx_vouchers_clientId", on: "vouchers", columns: ["clientId"])
+        }
+
         return migrator
     }
 }
