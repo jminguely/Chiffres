@@ -4,15 +4,43 @@ import ChiffresCore
 
 // MARK: - Migration Preview & Report Models
 
+public enum MigrationEntityKind: String, CaseIterable, Identifiable, Sendable, Hashable {
+    case profileAndSettings
+    case clients
+    case projects
+    case catalogItems
+    case estimates
+    case invoices
+    case payments
+    case followUpsAndLogs
+
+    public var id: String { rawValue }
+
+    public var displayName: String {
+        switch self {
+        case .profileAndSettings: return "Profile, Currencies & Assets"
+        case .clients: return "Clients"
+        case .projects: return "Projects"
+        case .catalogItems: return "Catalog Items"
+        case .estimates: return "Estimates"
+        case .invoices: return "Invoices"
+        case .payments: return "Payments"
+        case .followUpsAndLogs: return "Archived Reminders & Logs"
+        }
+    }
+}
+
 public struct MigrationConflictItem: Identifiable, Sendable, Hashable {
     public let id: String // externalId (e.g. "Invoice/UUID")
     public let entityKind: String
+    public let kind: MigrationEntityKind
     public let displayTitle: String
     public let reason: String
 
-    public init(id: String, entityKind: String, displayTitle: String, reason: String) {
+    public init(id: String, entityKind: String, kind: MigrationEntityKind = .clients, displayTitle: String, reason: String) {
         self.id = id
         self.entityKind = entityKind
+        self.kind = kind
         self.displayTitle = displayTitle
         self.reason = reason
     }
@@ -48,6 +76,32 @@ public struct MigrationDryRunPreview: Sendable {
 
     public var totalUnchanged: Int {
         clients.unchanged + projects.unchanged + catalogItems.unchanged + estimates.unchanged + invoices.unchanged + payments.unchanged + historicalFollowUps.unchanged
+    }
+
+    public func counts(for kind: MigrationEntityKind) -> MigrationEntityCounts {
+        switch kind {
+        case .clients: return clients
+        case .projects: return projects
+        case .catalogItems: return catalogItems
+        case .estimates: return estimates
+        case .invoices: return invoices
+        case .payments: return payments
+        case .followUpsAndLogs: return historicalFollowUps
+        case .profileAndSettings: return MigrationEntityCounts()
+        }
+    }
+
+    public func totals(for selected: Set<MigrationEntityKind>) -> (new: Int, updates: Int, unchanged: Int, conflicts: Int) {
+        let kinds: [MigrationEntityKind] = [.clients, .projects, .catalogItems, .estimates, .invoices, .payments, .followUpsAndLogs]
+        var n = 0, u = 0, un = 0
+        for k in kinds where selected.contains(k) {
+            let c = counts(for: k)
+            n += c.toInsert
+            u += c.toUpdate
+            un += c.unchanged
+        }
+        let conf = conflicts.filter { selected.contains($0.kind) }.count
+        return (n, u, un, conf)
     }
 }
 
@@ -107,12 +161,13 @@ public enum GrandTotalMigrator {
             let existingFollowUps = Set(try HistoricalFollowUp.fetchAll(db).compactMap(\.externalId))
 
             for e in snapshot.all("Client") {
+                let hash = clientContentHash(entity: e)
                 if let cur = existingClients[e.refKey] {
-                    if cur.externalHash == e.contentHash {
+                    if cur.externalHash == hash {
                         clientCounts.unchanged += 1
                     } else if cur.locallyModified {
                         clientCounts.skippedLocallyModified += 1
-                        conflicts.append(MigrationConflictItem(id: e.refKey, entityKind: "Client", displayTitle: cur.displayName, reason: "Modified in both GrandTotal and Chiffres"))
+                        conflicts.append(MigrationConflictItem(id: e.refKey, entityKind: "Client", kind: .clients, displayTitle: cur.displayName, reason: "Modified in both GrandTotal and Chiffres"))
                     } else {
                         clientCounts.toUpdate += 1
                     }
@@ -127,7 +182,7 @@ public enum GrandTotalMigrator {
                         projectCounts.unchanged += 1
                     } else if cur.locallyModified {
                         projectCounts.skippedLocallyModified += 1
-                        conflicts.append(MigrationConflictItem(id: e.refKey, entityKind: "Project", displayTitle: cur.name, reason: "Modified in both GrandTotal and Chiffres"))
+                        conflicts.append(MigrationConflictItem(id: e.refKey, entityKind: "Project", kind: .projects, displayTitle: cur.name, reason: "Modified in both GrandTotal and Chiffres"))
                     } else {
                         projectCounts.toUpdate += 1
                     }
@@ -153,7 +208,7 @@ public enum GrandTotalMigrator {
                         estimateCounts.unchanged += 1
                     } else if cur.locallyModified {
                         estimateCounts.skippedLocallyModified += 1
-                        conflicts.append(MigrationConflictItem(id: e.refKey, entityKind: "Estimate", displayTitle: "Estimate \(cur.number)", reason: "Modified in both GrandTotal and Chiffres"))
+                        conflicts.append(MigrationConflictItem(id: e.refKey, entityKind: "Estimate", kind: .estimates, displayTitle: "Estimate \(cur.number)", reason: "Modified in both GrandTotal and Chiffres"))
                     } else {
                         estimateCounts.toUpdate += 1
                     }
@@ -169,7 +224,7 @@ public enum GrandTotalMigrator {
                         invoiceCounts.unchanged += 1
                     } else if cur.locallyModified {
                         invoiceCounts.skippedLocallyModified += 1
-                        conflicts.append(MigrationConflictItem(id: e.refKey, entityKind: "Invoice", displayTitle: "Invoice \(cur.number)", reason: "Modified in both GrandTotal and Chiffres"))
+                        conflicts.append(MigrationConflictItem(id: e.refKey, entityKind: "Invoice", kind: .invoices, displayTitle: "Invoice \(cur.number)", reason: "Modified in both GrandTotal and Chiffres"))
                     } else {
                         invoiceCounts.toUpdate += 1
                     }
@@ -209,12 +264,14 @@ public enum GrandTotalMigrator {
         }
     }
 
-    /// Runs an idempotent full import / sync from `GT.grandtotal` into the target package & store.
+    /// Runs an idempotent full or selective import / sync from `GT.grandtotal` into the target package & store.
     public static func apply(
         from bundleURL: URL,
         package: ChiffresPackage?,
         store: ChiffresStore,
-        overwriteExternalIds: Set<String> = []
+        overwriteExternalIds: Set<String> = [],
+        includedKinds: Set<MigrationEntityKind> = Set(MigrationEntityKind.allCases),
+        forceUpdateUnchanged: Bool = false
     ) throws -> MigrationApplyReport {
         let snapshot = try GrandTotalReplayer.loadSnapshot(from: bundleURL)
 
@@ -223,7 +280,7 @@ public enum GrandTotalMigrator {
         var logoRelPath: String? = nil
         var signatureRelPath: String? = nil
 
-        if let package {
+        if includedKinds.contains(.profileAndSettings), let package {
             let assets = GrandTotalReplayer.extractLayoutAssets(snapshot: snapshot)
             if let logo = assets.logoPDF {
                 logoRelPath = try package.writeAsset(data: logo, relativePath: "assets/logo.pdf")
@@ -247,6 +304,21 @@ public enum GrandTotalMigrator {
             ($0.refKey, $0.string("name") ?? "National")
         })
 
+        let languageByRef: [String: DocumentLanguage] = Dictionary(uniqueKeysWithValues: snapshot.all("Language").compactMap { lang in
+            let code = (lang.string("languageCode") ?? lang.string("code") ?? lang.string("name") ?? "").lowercased()
+            let mapped: DocumentLanguage
+            if code.hasPrefix("en") || code.contains("english") || code.contains("anglais") {
+                mapped = .en
+            } else if code.hasPrefix("de") || code.contains("deutsch") || code.contains("allemand") || code.contains("german") {
+                mapped = .de
+            } else if code.hasPrefix("fr") || code.contains("fran") || code.contains("french") {
+                mapped = .fr
+            } else {
+                return nil
+            }
+            return (lang.refKey, mapped)
+        })
+
         let customValuesByRef: [String: String] = Dictionary(uniqueKeysWithValues: snapshot.all("CustomValue").map {
             ($0.refKey, $0.string("value") ?? "")
         })
@@ -264,24 +336,27 @@ public enum GrandTotalMigrator {
 
         try store.database.dbQueue.write { db in
             // 1. Currencies
-            for (ref, info) in currencyByRef {
-                let rec = CurrencyRecord(
-                    code: info.code,
-                    symbol: info.symbol,
-                    exchangeRateToCHF: info.rate,
-                    isDefault: info.isDefault,
-                    externalId: ref
-                )
-                try rec.save(db)
+            if includedKinds.contains(.profileAndSettings) {
+                for (ref, info) in currencyByRef {
+                    let rec = CurrencyRecord(
+                        code: info.code,
+                        symbol: info.symbol,
+                        exchangeRateToCHF: info.rate,
+                        isDefault: info.isDefault,
+                        externalId: ref
+                    )
+                    try rec.save(db)
+                }
             }
 
-            // 2. Layouts lookup by GT externalId
+            // 2. Layouts lookup by GT externalId + real DB IDs (for FK safety)
             let existingLayouts = try LayoutTemplate.fetchAll(db)
+            let validLayoutIds = Set(existingLayouts.map(\.id))
             var layoutIdByGTRef: [String: String] = [:]
             for l in existingLayouts {
                 if let ext = l.externalId { layoutIdByGTRef[ext] = l.id }
             }
-            if logoRelPath != nil || signatureRelPath != nil {
+            if includedKinds.contains(.profileAndSettings), logoRelPath != nil || signatureRelPath != nil {
                 for var layout in existingLayouts {
                     var cfg = layout.config
                     if let logoRelPath { cfg.logoAssetRelPath = logoRelPath }
@@ -298,127 +373,176 @@ public enum GrandTotalMigrator {
                 bankName = cv
             }
 
-            var paymentMethodIdByGTRef: [String: String] = [:]
             let existingPMs = try PaymentMethod.fetchAll(db)
+            var validPaymentMethodIds = Set(existingPMs.map(\.id))
             var pmByExt = Dictionary(uniqueKeysWithValues: existingPMs.compactMap { pm in pm.externalId.map { ($0, pm) } })
+            var paymentMethodIdByGTRef: [String: String] = pmByExt.mapValues(\.id)
 
-            for pt in snapshot.all("PaymentType") {
-                let name = pt.string("name") ?? "Default"
-                if pt.string("type") == "GTEstimate" { continue }
-                let existing = pmByExt[pt.refKey]
-                let note = GrandTotalReplayer.extractPaymentTypeNote(entity: pt) ?? ""
-                let pm = PaymentMethod(
-                    id: existing?.id ?? UUID().uuidString,
-                    name: name,
-                    bankName: name == "BCF" ? bankName : (note.isEmpty ? name : note),
-                    iban: name == "BCF" ? (gtProfile?.string("iban") ?? "") : "",
-                    bic: name == "BCF" ? (gtProfile?.string("bic") ?? "") : "",
-                    instructions: note,
-                    isDefault: pt.bool("isDefault"),
-                    externalId: pt.refKey
-                )
-                try pm.save(db)
-                paymentMethodIdByGTRef[pt.refKey] = pm.id
-                pmByExt[pt.refKey] = pm
-            }
-
-            if let p = gtProfile {
-                var profile = try BusinessProfile.fetchOne(db) ?? BusinessProfile()
-                if profile.firstName.isEmpty || profile.externalId == p.refKey {
-                    profile.firstName = p.string("firstName") ?? profile.firstName
-                    profile.lastName = p.string("lastName") ?? profile.lastName
-                    profile.organization = p.string("organization") ?? profile.organization
-                    profile.address = p.string("address") ?? profile.address
-                    profile.zip = p.string("zip") ?? profile.zip
-                    profile.city = p.string("city") ?? profile.city
-                    profile.state = p.string("state") ?? profile.state
-                    profile.countryCode = p.string("countryCode") ?? "CH"
-                    profile.email = p.string("email") ?? profile.email
-                    profile.iban = p.string("iban") ?? profile.iban
-                    profile.bic = p.string("bic") ?? profile.bic
-                    profile.bankName = bankName
-                    if let estRef = p.firstRef("estimateLayout"), let lid = layoutIdByGTRef[estRef] {
-                        profile.defaultEstimateLayoutId = lid
-                    }
-                    if let invRef = p.firstRef("layout"), let lid = layoutIdByGTRef[invRef] {
-                        profile.defaultInvoiceLayoutId = lid
-                    }
-                    profile.externalId = p.refKey
+            if includedKinds.contains(.profileAndSettings) {
+                for pt in snapshot.all("PaymentType") {
+                    let name = pt.string("name") ?? "Default"
+                    if pt.string("type") == "GTEstimate" { continue }
+                    let existing = pmByExt[pt.refKey]
+                    let note = GrandTotalReplayer.extractPaymentTypeNote(entity: pt) ?? ""
+                    let pm = PaymentMethod(
+                        id: existing?.id ?? UUID().uuidString,
+                        name: name,
+                        bankName: name == "BCF" ? bankName : (note.isEmpty ? name : note),
+                        iban: name == "BCF" ? (gtProfile?.string("iban") ?? "") : "",
+                        bic: name == "BCF" ? (gtProfile?.string("bic") ?? "") : "",
+                        instructions: note,
+                        isDefault: pt.bool("isDefault"),
+                        externalId: pt.refKey
+                    )
+                    try pm.save(db)
+                    paymentMethodIdByGTRef[pt.refKey] = pm.id
+                    validPaymentMethodIds.insert(pm.id)
+                    pmByExt[pt.refKey] = pm
                 }
-                if let logoRelPath { profile.logoAssetRelPath = logoRelPath }
-                if let signatureRelPath { profile.signatureAssetRelPath = signatureRelPath }
-                try profile.save(db)
+
+                if let p = gtProfile {
+                    var profile = try BusinessProfile.fetchOne(db) ?? BusinessProfile()
+                    if profile.firstName.isEmpty || profile.externalId == p.refKey {
+                        profile.firstName = p.string("firstName") ?? profile.firstName
+                        profile.lastName = p.string("lastName") ?? profile.lastName
+                        profile.organization = p.string("organization") ?? profile.organization
+                        profile.address = normalizeMultilineText(p.string("address")) ?? profile.address
+                        profile.zip = p.string("zip") ?? profile.zip
+                        profile.city = p.string("city") ?? profile.city
+                        profile.state = p.string("state") ?? profile.state
+                        let rawCC = (p.string("countryCode") ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                        profile.countryCode = rawCC.isEmpty ? "CH" : rawCC
+                        profile.email = p.string("email") ?? profile.email
+                        if let phone = normalizedPhone(p), !phone.isEmpty {
+                            profile.phone = phone
+                        }
+                        if let web = (p.string("website") ?? p.string("url"))?.trimmingCharacters(in: .whitespacesAndNewlines), !web.isEmpty {
+                            profile.website = web
+                        }
+                        profile.iban = p.string("iban") ?? profile.iban
+                        profile.bic = p.string("bic") ?? profile.bic
+                        profile.bankName = bankName
+                        if let estRef = p.firstRef("estimateLayout"), let lid = layoutIdByGTRef[estRef], validLayoutIds.contains(lid) {
+                            profile.defaultEstimateLayoutId = lid
+                        }
+                        if let invRef = p.firstRef("layout"), let lid = layoutIdByGTRef[invRef], validLayoutIds.contains(lid) {
+                            profile.defaultInvoiceLayoutId = lid
+                        }
+                        profile.externalId = p.refKey
+                    }
+                    if let logoRelPath { profile.logoAssetRelPath = logoRelPath }
+                    if let signatureRelPath { profile.signatureAssetRelPath = signatureRelPath }
+                    try profile.save(db)
+                }
             }
 
             // 4. Clients
-            let existingClients = Dictionary(uniqueKeysWithValues: try Client.fetchAll(db).compactMap { c in c.externalId.map { ($0, c) } })
+            let allExistingClients = try Client.fetchAll(db)
+            var validClientIds = Set(allExistingClients.map(\.id))
+            let existingClients = Dictionary(uniqueKeysWithValues: allExistingClients.compactMap { c in c.externalId.map { ($0, c) } })
             var clientIdByGTRef: [String: String] = existingClients.mapValues(\.id)
 
-            for e in snapshot.all("Client") {
-                if let cur = existingClients[e.refKey] {
-                    if cur.externalHash == e.contentHash { continue }
-                    if cur.locallyModified && !overwriteExternalIds.contains(e.refKey) {
-                        skippedConflicts += 1
-                        continue
+            if includedKinds.contains(.clients) {
+                for e in snapshot.all("Client") {
+                    let hash = clientContentHash(entity: e)
+                    if let cur = existingClients[e.refKey] {
+                        if cur.externalHash == hash && !forceUpdateUnchanged { continue }
+                        if cur.locallyModified && !overwriteExternalIds.contains(e.refKey) {
+                            skippedConflicts += 1
+                            continue
+                        }
+                        updatedClients += 1
+                    } else {
+                        insertedClients += 1
                     }
-                    updatedClients += 1
-                } else {
-                    insertedClients += 1
+
+                    let id = existingClients[e.refKey]?.id ?? UUID().uuidString
+                    let firstName = (e.string("firstName") ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                    let lastName = (e.string("lastName") ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                    let rawOrg = (e.string("organization") ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                    let rawName = (e.string("name") ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                    let org: String
+                    if !rawOrg.isEmpty {
+                        org = rawOrg
+                    } else if firstName.isEmpty && lastName.isEmpty {
+                        org = rawName
+                    } else {
+                        org = ""
+                    }
+
+                    let address = normalizeMultilineText(e.string("address") ?? e.string("street")) ?? ""
+                    let zip = (e.string("zip") ?? e.string("postalCode") ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                    let city = (e.string("city") ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                    let rawCountry = (e.string("countryCode") ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                    let countryCode = rawCountry.isEmpty ? "CH" : rawCountry
+                    let email = (e.string("email") ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                    let phone = normalizedPhone(e) ?? ""
+                    let notes = normalizeMultilineText(e.string("notes")) ?? ""
+
+                    let curCode = e.firstRef("currency").flatMap { currencyByRef[$0]?.code } ?? "CHF"
+                    let lang = e.firstRef("language").flatMap { languageByRef[$0] } ?? .fr
+                    let payDays = e.int("payInterval").flatMap { $0 > 0 ? $0 : nil } ?? 30
+                    let rateVal = e.decimal("rate")
+
+                    let mappedPM = e.firstRef("paymentType").flatMap { paymentMethodIdByGTRef[$0] }.flatMap { validPaymentMethodIds.contains($0) ? $0 : nil }
+                    let mappedEstLayout = e.firstRef("estimateLayout").flatMap { layoutIdByGTRef[$0] }.flatMap { validLayoutIds.contains($0) ? $0 : nil }
+                    let mappedInvLayout = e.firstRef("layout").flatMap { layoutIdByGTRef[$0] }.flatMap { validLayoutIds.contains($0) ? $0 : nil }
+
+                    let client = Client(
+                        id: id,
+                        clientNumber: (e.string("clientID") ?? "").trimmingCharacters(in: .whitespacesAndNewlines),
+                        organization: org,
+                        firstName: firstName,
+                        lastName: lastName,
+                        salutation: (e.string("salutation") ?? "").trimmingCharacters(in: .whitespacesAndNewlines),
+                        title: (e.string("title") ?? "").trimmingCharacters(in: .whitespacesAndNewlines),
+                        address: address,
+                        zip: zip,
+                        city: city,
+                        countryCode: countryCode,
+                        email: email,
+                        phone: phone,
+                        defaultCurrencyCode: curCode,
+                        defaultLanguage: lang,
+                        defaultPaymentDays: payDays,
+                        defaultHourlyRate: rateVal > 0 ? rateVal : nil,
+                        defaultPaymentMethodId: mappedPM,
+                        defaultEstimateLayoutId: mappedEstLayout,
+                        defaultInvoiceLayoutId: mappedInvLayout,
+                        clientGroup: e.firstRef("clientGroup").flatMap { clientGroupByRef[$0] } ?? "National",
+                        notes: notes,
+                        archived: e.bool("archived"),
+                        createdAt: e.date("dateCreation") ?? Date(),
+                        updatedAt: Date(),
+                        externalSource: sourceTag,
+                        externalId: e.refKey,
+                        externalHash: hash,
+                        locallyModified: false
+                    )
+                    try client.save(db)
+                    clientIdByGTRef[e.refKey] = id
+                    validClientIds.insert(id)
                 }
-
-                let id = existingClients[e.refKey]?.id ?? UUID().uuidString
-                let org = e.string("organization") ?? e.string("name") ?? ""
-                let curCode = e.firstRef("currency").flatMap { currencyByRef[$0]?.code } ?? "CHF"
-                let payDays = e.int("payInterval").flatMap { $0 > 0 ? $0 : nil } ?? 30
-                let rateVal = e.decimal("rate")
-
-                let client = Client(
-                    id: id,
-                    clientNumber: e.string("clientID") ?? "",
-                    organization: org,
-                    firstName: e.string("firstName") ?? "",
-                    lastName: e.string("lastName") ?? "",
-                    salutation: e.string("salutation") ?? "",
-                    title: e.string("title") ?? "",
-                    address: e.string("address") ?? "",
-                    zip: e.string("zip") ?? "",
-                    city: e.string("city") ?? "",
-                    countryCode: e.string("countryCode") ?? "CH",
-                    email: e.string("email") ?? "",
-                    phone: "",
-                    defaultCurrencyCode: curCode,
-                    defaultLanguage: .fr,
-                    defaultPaymentDays: payDays,
-                    defaultHourlyRate: rateVal > 0 ? rateVal : nil,
-                    defaultPaymentMethodId: e.firstRef("paymentType").flatMap { paymentMethodIdByGTRef[$0] },
-                    defaultEstimateLayoutId: e.firstRef("estimateLayout").flatMap { layoutIdByGTRef[$0] },
-                    defaultInvoiceLayoutId: e.firstRef("layout").flatMap { layoutIdByGTRef[$0] },
-                    clientGroup: e.firstRef("clientGroup").flatMap { clientGroupByRef[$0] } ?? "National",
-                    notes: "",
-                    archived: e.bool("archived"),
-                    createdAt: e.date("dateCreation") ?? Date(),
-                    updatedAt: Date(),
-                    externalSource: sourceTag,
-                    externalId: e.refKey,
-                    externalHash: e.contentHash,
-                    locallyModified: false
-                )
-                try client.save(db)
-                clientIdByGTRef[e.refKey] = id
             }
 
             // 5. Projects
-            let existingProjects = Dictionary(uniqueKeysWithValues: try Project.fetchAll(db).compactMap { p in p.externalId.map { ($0, p) } })
+            let allExistingProjects = try Project.fetchAll(db)
+            var validProjectIds = Set(allExistingProjects.map(\.id))
+            let existingProjects = Dictionary(uniqueKeysWithValues: allExistingProjects.compactMap { p in p.externalId.map { ($0, p) } })
             var projectIdByGTRef: [String: String] = existingProjects.mapValues(\.id)
-            var projectClientByGTRef: [String: String] = [:]
+            var projectClientByGTRef: [String: String] = existingProjects.mapValues(\.clientId)
 
             for e in snapshot.all("Project") {
                 let clientRef = e.firstRef("contact") ?? e.firstRef("parentDocument")
-                guard let cRef = clientRef, let mappedClientId = clientIdByGTRef[cRef] else { continue }
+                guard let cRef = clientRef,
+                      let mappedClientId = clientIdByGTRef[cRef],
+                      validClientIds.contains(mappedClientId) else { continue }
                 projectClientByGTRef[e.refKey] = mappedClientId
 
+                guard includedKinds.contains(.projects) else { continue }
+
                 if let cur = existingProjects[e.refKey] {
-                    if cur.externalHash == e.contentHash { continue }
+                    if cur.externalHash == e.contentHash && !forceUpdateUnchanged { continue }
                     if cur.locallyModified && !overwriteExternalIds.contains(e.refKey) {
                         skippedConflicts += 1
                         continue
@@ -446,40 +570,56 @@ public enum GrandTotalMigrator {
                 )
                 try proj.save(db)
                 projectIdByGTRef[e.refKey] = id
+                validProjectIds.insert(id)
             }
 
             // 6. Catalog Items
-            let existingCatalog = Dictionary(uniqueKeysWithValues: try CatalogItem.fetchAll(db).compactMap { c in c.externalId.map { ($0, c) } })
-            for e in snapshot.all("CatalogItem") {
-                if let cur = existingCatalog[e.refKey] {
-                    if cur.externalHash == e.contentHash { continue }
-                    if cur.locallyModified && !overwriteExternalIds.contains(e.refKey) { continue }
+            if includedKinds.contains(.catalogItems) {
+                let existingCatalog = Dictionary(uniqueKeysWithValues: try CatalogItem.fetchAll(db).compactMap { c in c.externalId.map { ($0, c) } })
+                for e in snapshot.all("CatalogItem") {
+                    if let cur = existingCatalog[e.refKey] {
+                        if cur.externalHash == e.contentHash && !forceUpdateUnchanged { continue }
+                        if cur.locallyModified && !overwriteExternalIds.contains(e.refKey) { continue }
+                    }
+                    let id = existingCatalog[e.refKey]?.id ?? UUID().uuidString
+                    let curCode = e.firstRef("currency").flatMap { currencyByRef[$0]?.code } ?? "CHF"
+                    let qty = e.decimal("quantity") > 0 ? e.decimal("quantity") : 1
+                    let price = e.decimal("unitPrice") > 0 ? e.decimal("unitPrice") : e.decimal("rate")
+                    let item = CatalogItem(
+                        id: id,
+                        title: e.string("name") ?? "Catalog Item",
+                        notes: normalizeMultilineText(e.string("notes")) ?? "",
+                        quantity: qty,
+                        unit: (e.string("unit") ?? "").trimmingCharacters(in: .whitespacesAndNewlines),
+                        unitPrice: price,
+                        currencyCode: curCode,
+                        archived: e.bool("archived"),
+                        createdAt: e.date("dateCreation") ?? Date(),
+                        externalSource: sourceTag,
+                        externalId: e.refKey,
+                        externalHash: e.contentHash,
+                        locallyModified: false
+                    )
+                    try item.save(db)
                 }
-                let id = existingCatalog[e.refKey]?.id ?? UUID().uuidString
-                let curCode = e.firstRef("currency").flatMap { currencyByRef[$0]?.code } ?? "CHF"
-                let qty = e.decimal("quantity") > 0 ? e.decimal("quantity") : 1
-                let price = e.decimal("unitPrice") > 0 ? e.decimal("unitPrice") : e.decimal("rate")
-                let item = CatalogItem(
-                    id: id,
-                    title: e.string("name") ?? "Catalog Item",
-                    notes: "",
-                    quantity: qty,
-                    unit: "",
-                    unitPrice: price,
-                    currencyCode: curCode,
-                    archived: e.bool("archived"),
-                    createdAt: e.date("dateCreation") ?? Date(),
-                    externalSource: sourceTag,
-                    externalId: e.refKey,
-                    externalHash: e.contentHash,
-                    locallyModified: false
-                )
-                try item.save(db)
             }
 
             // 7. Documents (Estimates first, then Invoices)
-            let existingDocs = Dictionary(uniqueKeysWithValues: try Document.fetchAll(db).compactMap { d in d.externalId.map { ($0, d) } })
+            let allExistingDocs = try Document.fetchAll(db)
+            var validDocumentIds = Set(allExistingDocs.map(\.id))
+            let existingDocs = Dictionary(uniqueKeysWithValues: allExistingDocs.compactMap { d in d.externalId.map { ($0, d) } })
             var docIdByGTRef: [String: String] = existingDocs.mapValues(\.id)
+
+            let fallbackEstimateLayoutId: String? =
+                validLayoutIds.contains(DefaultLayouts.devisId)
+                ? DefaultLayouts.devisId
+                : existingLayouts.first(where: { !$0.archived && $0.documentKind == .estimate })?.id
+                  ?? existingLayouts.first(where: { $0.documentKind == .estimate })?.id
+            let fallbackInvoiceLayoutId: String? =
+                validLayoutIds.contains(DefaultLayouts.factureId)
+                ? DefaultLayouts.factureId
+                : existingLayouts.first(where: { !$0.archived && $0.documentKind == .invoice })?.id
+                  ?? existingLayouts.first(where: { $0.documentKind == .invoice })?.id
 
             var gtPaymentsByInvRef: [String: [GrandTotalEntity]] = [:]
             for p in snapshot.all("Payment") {
@@ -499,7 +639,7 @@ public enum GrandTotalMigrator {
                 for e in snapshot.all(gtKind) {
                     let compHash = compositeDocumentHash(entity: e, snapshot: snapshot)
                     if let cur = existingDocs[e.refKey] {
-                        if cur.externalHash == compHash { continue }
+                        if cur.externalHash == compHash && !forceUpdateUnchanged { continue }
                         if cur.locallyModified && !overwriteExternalIds.contains(e.refKey) {
                             skippedConflicts += 1
                             continue
@@ -510,12 +650,14 @@ public enum GrandTotalMigrator {
                     }
 
                     let docId = existingDocs[e.refKey]?.id ?? UUID().uuidString
-                    docIdByGTRef[e.refKey] = docId
 
                     let projectRef = e.firstRef("parentDocument").flatMap { $0.hasPrefix("Project/") ? $0 : nil }
-                    let projectId = projectRef.flatMap { projectIdByGTRef[$0] }
+                    let rawProjectId = projectRef.flatMap { projectIdByGTRef[$0] }
+                    let projectId = rawProjectId.flatMap { validProjectIds.contains($0) ? $0 : nil }
+
                     let clientRef = e.firstRef("contact")
-                    let clientId = clientRef.flatMap { clientIdByGTRef[$0] } ?? projectRef.flatMap { projectClientByGTRef[$0] }
+                    let rawClientId = clientRef.flatMap { clientIdByGTRef[$0] } ?? projectRef.flatMap { projectClientByGTRef[$0] }
+                    let clientId = rawClientId.flatMap { validClientIds.contains($0) ? $0 : nil }
 
                     let curInfo = e.firstRef("currency").flatMap { currencyByRef[$0] }
                     let curCode = curInfo?.code ?? "CHF"
@@ -582,9 +724,16 @@ public enum GrandTotalMigrator {
                     }
 
                     let sourceEstRef = e.firstRef("source").flatMap { $0.hasPrefix("Estimate/") ? $0 : nil } ?? sourceEstimateRefByInvoiceRef[e.refKey]
-                    let sourceEstimateId = sourceEstRef.flatMap { docIdByGTRef[$0] }
-                    let gtLayoutId = e.firstRef("layout").flatMap { layoutIdByGTRef[$0] }
-                        ?? (kind == .estimate ? DefaultLayouts.devisId : DefaultLayouts.factureId)
+                    let rawSourceEstimateId = sourceEstRef.flatMap { docIdByGTRef[$0] }
+                    let sourceEstimateId = rawSourceEstimateId.flatMap { validDocumentIds.contains($0) ? $0 : nil }
+
+                    let mappedLayoutId = e.firstRef("layout").flatMap { layoutIdByGTRef[$0] }.flatMap { validLayoutIds.contains($0) ? $0 : nil }
+                    let gtLayoutId = mappedLayoutId ?? (kind == .estimate ? fallbackEstimateLayoutId : fallbackInvoiceLayoutId)
+
+                    let rawPMId = e.firstRef("paymentType").flatMap { paymentMethodIdByGTRef[$0] }
+                    let paymentMethodId = rawPMId.flatMap { validPaymentMethodIds.contains($0) ? $0 : nil }
+
+                    let docLang = e.firstRef("language").flatMap { languageByRef[$0] } ?? .fr
 
                     let doc = Document(
                         id: docId,
@@ -597,7 +746,7 @@ public enum GrandTotalMigrator {
                         clientId: clientId,
                         projectId: projectId,
                         layoutId: gtLayoutId,
-                        paymentMethodId: e.firstRef("paymentType").flatMap { paymentMethodIdByGTRef[$0] },
+                        paymentMethodId: paymentMethodId,
                         sourceEstimateId: sourceEstimateId,
                         issueDate: issueDate,
                         sentDate: sentDate,
@@ -608,7 +757,7 @@ public enum GrandTotalMigrator {
                         vatEnabled: false,
                         vatRate: Decimal(string: "8.1") ?? 8.1,
                         documentDiscountPercent: docDiscount,
-                        language: .fr,
+                        language: docLang,
                         frozenPdfRelPath: frozenPdfRelPath,
                         cachedSubtotal: calc.subtotalBeforeDocDiscount,
                         cachedDiscount: calc.documentDiscountAmount,
@@ -625,6 +774,8 @@ public enum GrandTotalMigrator {
                         locallyModified: false
                     )
                     try doc.save(db)
+                    docIdByGTRef[e.refKey] = docId
+                    validDocumentIds.insert(docId)
 
                     try DocumentItem.filter(Column("documentId") == docId).deleteAll(db)
                     for parent in builtItems where parent.parentItemId == nil {
@@ -649,119 +800,131 @@ public enum GrandTotalMigrator {
                 }
             }
 
-            try importDocuments(kind: .estimate, gtKind: "Estimate")
-            try importDocuments(kind: .invoice, gtKind: "Invoice")
+            if includedKinds.contains(.estimates) {
+                try importDocuments(kind: .estimate, gtKind: "Estimate")
+            }
+            if includedKinds.contains(.invoices) {
+                try importDocuments(kind: .invoice, gtKind: "Invoice")
+            }
 
             // 8. Payments
-            let existingPayments = Dictionary(uniqueKeysWithValues: try Payment.fetchAll(db).compactMap { p in p.externalId.map { ($0, p) } })
-            var touchedInvoiceIds = Set<String>()
+            if includedKinds.contains(.payments) {
+                let existingPayments = Dictionary(uniqueKeysWithValues: try Payment.fetchAll(db).compactMap { p in p.externalId.map { ($0, p) } })
+                var touchedInvoiceIds = Set<String>()
 
-            for e in snapshot.all("Payment") {
-                guard let invRef = e.firstRef("parentDocument"), let docId = docIdByGTRef[invRef] else { continue }
-                if let cur = existingPayments[e.refKey] {
-                    if cur.externalHash == e.contentHash { continue }
-                    if cur.locallyModified && !overwriteExternalIds.contains(e.refKey) {
-                        skippedConflicts += 1
-                        continue
+                for e in snapshot.all("Payment") {
+                    guard let invRef = e.firstRef("parentDocument"),
+                          let docId = docIdByGTRef[invRef],
+                          validDocumentIds.contains(docId) else { continue }
+                    if let cur = existingPayments[e.refKey] {
+                        if cur.externalHash == e.contentHash && !forceUpdateUnchanged { continue }
+                        if cur.locallyModified && !overwriteExternalIds.contains(e.refKey) {
+                            skippedConflicts += 1
+                            continue
+                        }
+                        updatedPayments += 1
+                    } else {
+                        insertedPayments += 1
                     }
-                    updatedPayments += 1
-                } else {
-                    insertedPayments += 1
+
+                    let curInfo = e.firstRef("currency").flatMap { currencyByRef[$0] }
+                    let pmName = e.firstRef("paymentType").flatMap { snapshot.entity(ref: $0)?.string("name") } ?? "BCF"
+                    let pay = Payment(
+                        id: existingPayments[e.refKey]?.id ?? UUID().uuidString,
+                        documentId: docId,
+                        paymentDate: e.date("dateCreation") ?? Date(),
+                        amount: e.decimal("amount"),
+                        currencyCode: curInfo?.code ?? "CHF",
+                        exchangeRateToCHF: curInfo?.rate ?? 1,
+                        paymentMethodName: pmName,
+                        reference: e.string("name") ?? "",
+                        notes: "",
+                        createdAt: e.date("dateCreation") ?? Date(),
+                        externalSource: sourceTag,
+                        externalId: e.refKey,
+                        externalHash: e.contentHash,
+                        locallyModified: false
+                    )
+                    try pay.save(db)
+                    touchedInvoiceIds.insert(docId)
                 }
 
-                let curInfo = e.firstRef("currency").flatMap { currencyByRef[$0] }
-                let pmName = e.firstRef("paymentType").flatMap { snapshot.entity(ref: $0)?.string("name") } ?? "BCF"
-                let pay = Payment(
-                    id: existingPayments[e.refKey]?.id ?? UUID().uuidString,
-                    documentId: docId,
-                    paymentDate: e.date("dateCreation") ?? Date(),
-                    amount: e.decimal("amount"),
-                    currencyCode: curInfo?.code ?? "CHF",
-                    exchangeRateToCHF: curInfo?.rate ?? 1,
-                    paymentMethodName: pmName,
-                    reference: e.string("name") ?? "",
-                    notes: "",
-                    createdAt: e.date("dateCreation") ?? Date(),
-                    externalSource: sourceTag,
-                    externalId: e.refKey,
-                    externalHash: e.contentHash,
-                    locallyModified: false
-                )
-                try pay.save(db)
-                touchedInvoiceIds.insert(docId)
-            }
-
-            for docId in touchedInvoiceIds {
-                guard var doc = try Document.fetchOne(db, id: docId) else { continue }
-                let pays = try Payment.filter(Column("documentId") == docId).fetchAll(db)
-                let paid = pays.reduce(Decimal.zero) { $0 + $1.amountDecimal }.rounded(scale: 2)
-                let balance = max(Decimal.zero, (doc.totalDecimal - paid).rounded(scale: 2))
-                doc.cachedPaid = paid.exactString
-                doc.cachedBalance = balance.exactString
-                if doc.totalDecimal > 0 && balance <= Decimal(string: "0.01")! {
-                    doc.status = .paid
-                    doc.isLocked = true
-                } else if paid > 0 {
-                    doc.status = .partiallyPaid
-                    doc.isLocked = true
+                for docId in touchedInvoiceIds {
+                    guard var doc = try Document.fetchOne(db, id: docId) else { continue }
+                    let pays = try Payment.filter(Column("documentId") == docId).fetchAll(db)
+                    let paid = pays.reduce(Decimal.zero) { $0 + $1.amountDecimal }.rounded(scale: 2)
+                    let balance = max(Decimal.zero, (doc.totalDecimal - paid).rounded(scale: 2))
+                    doc.cachedPaid = paid.exactString
+                    doc.cachedBalance = balance.exactString
+                    if doc.totalDecimal > 0 && balance <= Decimal(string: "0.01")! {
+                        doc.status = .paid
+                        doc.isLocked = true
+                    } else if paid > 0 {
+                        doc.status = .partiallyPaid
+                        doc.isLocked = true
+                    }
+                    try doc.save(db)
                 }
-                try doc.save(db)
             }
 
-            // 9. Historical Follow-Ups
-            let existingFups = Set(try HistoricalFollowUp.fetchAll(db).compactMap(\.externalId))
-            let fupTypeNames = Dictionary(uniqueKeysWithValues: snapshot.all("FollowUpType").map { ($0.refKey, $0.string("name") ?? "Rappel") })
-            for e in snapshot.all("FollowUp") {
-                guard !existingFups.contains(e.refKey) else { continue }
-                let docId = e.firstRef("parentDocument").flatMap { docIdByGTRef[$0] }
-                var pdfRel: String? = nil
-                if let package, let ssRef = e.firstRef("storage"), let ssEntity = snapshot.entity(ref: ssRef),
-                   let pdfData = GrandTotalReplayer.readSendablePDF(storageEntity: ssEntity) {
-                    pdfRel = try package.writeAsset(data: pdfData, relativePath: "pdfs/migrated/followup-\(e.uuid).pdf")
+            // 9. Historical Follow-Ups & 10. Transcript Audit Logs
+            if includedKinds.contains(.followUpsAndLogs) {
+                let existingFups = Set(try HistoricalFollowUp.fetchAll(db).compactMap(\.externalId))
+                let fupTypeNames = Dictionary(uniqueKeysWithValues: snapshot.all("FollowUpType").map { ($0.refKey, $0.string("name") ?? "Rappel") })
+                for e in snapshot.all("FollowUp") {
+                    guard !existingFups.contains(e.refKey) else { continue }
+                    let rawDocId = e.firstRef("parentDocument").flatMap { docIdByGTRef[$0] }
+                    let docId = rawDocId.flatMap { validDocumentIds.contains($0) ? $0 : nil }
+                    var pdfRel: String? = nil
+                    if let package, let ssRef = e.firstRef("storage"), let ssEntity = snapshot.entity(ref: ssRef),
+                       let pdfData = GrandTotalReplayer.readSendablePDF(storageEntity: ssEntity) {
+                        pdfRel = try package.writeAsset(data: pdfData, relativePath: "pdfs/migrated/followup-\(e.uuid).pdf")
+                    }
+                    let fup = HistoricalFollowUp(
+                        documentId: docId,
+                        number: e.string("name") ?? "",
+                        kindName: e.firstRef("followUpType").flatMap { fupTypeNames[$0] } ?? "Rappel",
+                        sentDate: e.date("dateSent"),
+                        dueDate: e.date("dateDue"),
+                        frozenPdfRelPath: pdfRel,
+                        externalId: e.refKey
+                    )
+                    try fup.insert(db)
                 }
-                let fup = HistoricalFollowUp(
-                    documentId: docId,
-                    number: e.string("name") ?? "",
-                    kindName: e.firstRef("followUpType").flatMap { fupTypeNames[$0] } ?? "Rappel",
-                    sentDate: e.date("dateSent"),
-                    dueDate: e.date("dateDue"),
-                    frozenPdfRelPath: pdfRel,
-                    externalId: e.refKey
-                )
-                try fup.insert(db)
-            }
 
-            // 10. Transcript Audit Logs
-            let existingLogs = Set(try DocumentAuditLog.fetchAll(db).compactMap(\.externalId))
-            for t in snapshot.all("Transcript") {
-                guard !existingLogs.contains(t.refKey) else { continue }
-                let num = t.string("name") ?? ""
-                let kindStr = (t.string("type") ?? "").lowercased()
-                let docKind: DocumentKind = kindStr.contains("offre") || kindStr.contains("devis") ? .estimate : .invoice
-                let matchedDoc = try Document
-                    .filter(Column("kind") == docKind.rawValue && Column("number") == num)
-                    .fetchOne(db)
+                let existingLogs = Set(try DocumentAuditLog.fetchAll(db).compactMap(\.externalId))
+                for t in snapshot.all("Transcript") {
+                    guard !existingLogs.contains(t.refKey) else { continue }
+                    let num = t.string("name") ?? ""
+                    let kindStr = (t.string("type") ?? "").lowercased()
+                    let docKind: DocumentKind = kindStr.contains("offre") || kindStr.contains("devis") ? .estimate : .invoice
+                    let matchedDoc = try Document
+                        .filter(Column("kind") == docKind.rawValue && Column("number") == num)
+                        .fetchOne(db)
 
-                let log = DocumentAuditLog(
-                    documentId: matchedDoc?.id,
-                    documentNumber: num,
-                    timestamp: t.date("date") ?? Date(),
-                    action: t.string("operation") ?? "Transcript",
-                    details: "Imported from GrandTotal (\(t.string("type") ?? ""))",
-                    externalId: t.refKey
-                )
-                try log.insert(db)
+                    let log = DocumentAuditLog(
+                        documentId: matchedDoc?.id,
+                        documentNumber: num,
+                        timestamp: t.date("date") ?? Date(),
+                        action: t.string("operation") ?? "Transcript",
+                        details: "Imported from GrandTotal (\(t.string("type") ?? ""))",
+                        externalId: t.refKey
+                    )
+                    try log.insert(db)
+                }
             }
 
             // 11. Advance profile sequence counters safely
             var profile = try BusinessProfile.fetchOne(db) ?? BusinessProfile()
-            let maxEst = try Document.filter(Column("kind") == DocumentKind.estimate.rawValue).fetchAll(db)
-                .compactMap { Int($0.number) }.max() ?? 0
-            let maxInv = try Document.filter(Column("kind") == DocumentKind.invoice.rawValue).fetchAll(db)
-                .compactMap { Int($0.number) }.max() ?? 0
-            profile.nextEstimateNumber = max(profile.nextEstimateNumber, maxEst + 1)
-            profile.nextInvoiceNumber = max(profile.nextInvoiceNumber, maxInv + 1)
-            try profile.save(db)
+            if includedKinds.contains(.estimates) || includedKinds.contains(.invoices) {
+                let maxEst = try Document.filter(Column("kind") == DocumentKind.estimate.rawValue).fetchAll(db)
+                    .compactMap { Int($0.number) }.max() ?? 0
+                let maxInv = try Document.filter(Column("kind") == DocumentKind.invoice.rawValue).fetchAll(db)
+                    .compactMap { Int($0.number) }.max() ?? 0
+                profile.nextEstimateNumber = max(profile.nextEstimateNumber, maxEst + 1)
+                profile.nextInvoiceNumber = max(profile.nextInvoiceNumber, maxInv + 1)
+                try profile.save(db)
+            }
             nextEstNum = profile.nextEstimateNumber
             nextInvNum = profile.nextInvoiceNumber
         }
@@ -788,6 +951,30 @@ public enum GrandTotalMigrator {
     }
 
     // MARK: - Helpers
+
+    /// Versioned hash for Client mapping so previously-migrated clients (missing phone/notes/language)
+    /// are automatically detected as safe updates on re-import.
+    private static func clientContentHash(entity: GrandTotalEntity) -> String {
+        "client-v2:\(entity.contentHash)"
+    }
+
+    private static func normalizedPhone(_ entity: GrandTotalEntity) -> String? {
+        for key in ["phoneNumber", "phone", "mobile", "telephone"] {
+            if let raw = entity.string(key)?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty {
+                return raw
+            }
+        }
+        return nil
+    }
+
+    private static func normalizeMultilineText(_ raw: String?) -> String? {
+        guard let raw else { return nil }
+        let normalized = raw
+            .replacingOccurrences(of: "\r\n", with: "\n")
+            .replacingOccurrences(of: "\r", with: "\n")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        return normalized
+    }
 
     private static func compositeDocumentHash(entity: GrandTotalEntity, snapshot: GrandTotalSnapshot) -> String {
         var parts = [entity.contentHash]

@@ -213,4 +213,101 @@ struct Milestone1Tests {
         let dash = try store.computeDashboard(year: Calendar.current.component(.year, from: Date()))
         #expect(dash.monthlySeries.count == 12)
     }
+
+    @Test("GrandTotal migration extracts client phone/address/notes/language, survives missing default layouts, and supports selective import")
+    func grandTotalClientFieldsFKGuardAndSelectiveImport() throws {
+        let fm = FileManager.default
+        let tmpBundle = fm.temporaryDirectory.appendingPathComponent("TestGT-\(UUID().uuidString).grandtotal", isDirectory: true)
+        defer { try? fm.removeItem(at: tmpBundle) }
+
+        func writeEntity(kind: String, uuid: String, payload: [String: Any]) throws {
+            let dir = tmpBundle.appendingPathComponent("Entities/\(kind)/\(uuid)", isDirectory: true)
+            try fm.createDirectory(at: dir, withIntermediateDirectories: true)
+            let doc: [String: Any] = ["version": 1, "type": "insert", "payload": payload]
+            let data = try JSONSerialization.data(withJSONObject: doc)
+            try data.write(to: dir.appendingPathComponent("2026-01-01-10-00-00.000.json"))
+        }
+
+        let langUUID = "LANG-EN-1"
+        let clientUUID = "CLIENT-1"
+        let projectUUID = "PROJ-1"
+        let invUUID = "INV-1"
+
+        try writeEntity(kind: "Language", uuid: langUUID, payload: [
+            "name": ["value": "English"],
+            "languageCode": ["value": "en"]
+        ])
+        try writeEntity(kind: "Client", uuid: clientUUID, payload: [
+            "firstName": ["value": "Claire"],
+            "lastName": ["value": "Morel"],
+            "organization": ["value": ""],
+            "address": ["value": "Rue de Romont 12\r\n2e étage"],
+            "zip": ["value": "1700"],
+            "city": ["value": "Fribourg"],
+            "countryCode": ["value": "CH"],
+            "email": ["value": "claire@example.ch"],
+            "phoneNumber": ["value": "+41 79 123 45 67"],
+            "notes": ["value": "Prefers afternoon slots"],
+            "language": ["value": "Language/\(langUUID)"]
+        ])
+        try writeEntity(kind: "Project", uuid: projectUUID, payload: [
+            "name": ["value": "Wellness Series"],
+            "contact": ["value": "Client/\(clientUUID)"]
+        ])
+        try writeEntity(kind: "Invoice", uuid: invUUID, payload: [
+            "name": ["value": "2026001"],
+            "lead": ["value": "Massage"],
+            "contact": ["value": "Client/\(clientUUID)"],
+            "parentDocument": ["value": "Project/\(projectUUID)"],
+            "layout": ["value": "Layout/MISSING-LAYOUT-UUID"]
+        ])
+
+        let db = try ChiffresDatabase.inMemory()
+        let store = ChiffresStore(database: db)
+
+        // Delete all seeded default layouts to simulate a customized package where DefaultLayouts.factureId is gone
+        try db.dbQueue.write { db in
+            _ = try LayoutTemplate.deleteAll(db)
+        }
+
+        // 1. Selective import: Clients only
+        let clientsOnlyReport = try GrandTotalMigrator.apply(
+            from: tmpBundle,
+            package: nil,
+            store: store,
+            includedKinds: [.clients]
+        )
+        #expect(clientsOnlyReport.insertedClients == 1)
+        #expect(clientsOnlyReport.insertedProjects == 0)
+        #expect(clientsOnlyReport.insertedInvoices == 0)
+
+        let clients = try store.fetchClients()
+        #expect(clients.count == 1)
+        let claire = try #require(clients.first)
+        #expect(claire.firstName == "Claire")
+        #expect(claire.lastName == "Morel")
+        #expect(claire.organization == "")
+        #expect(claire.address == "Rue de Romont 12\n2e étage")
+        #expect(claire.zip == "1700")
+        #expect(claire.city == "Fribourg")
+        #expect(claire.email == "claire@example.ch")
+        #expect(claire.phone == "+41 79 123 45 67")
+        #expect(claire.notes == "Prefers afternoon slots")
+        #expect(claire.defaultLanguage == .en)
+        #expect(try store.fetchProjects().isEmpty)
+        #expect(try store.fetchDocuments().isEmpty)
+
+        // 2. Import Invoices even with zero layouts in DB (must NOT fail with SQLite error 19 FK constraint!)
+        let invReport = try GrandTotalMigrator.apply(
+            from: tmpBundle,
+            package: nil,
+            store: store,
+            includedKinds: [.invoices]
+        )
+        #expect(invReport.insertedInvoices == 1)
+        let inv = try #require(try store.fetchDocuments().first)
+        #expect(inv.clientId == claire.id)
+        #expect(inv.projectId == nil) // Project was not imported yet -> safely nil instead of FK crash
+        #expect(inv.layoutId == nil)  // No layouts exist -> safely nil instead of FK crash
+    }
 }

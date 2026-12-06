@@ -656,7 +656,8 @@ struct ClientsAndProjectsView: View {
                 }
 
                 EditorField("Address") {
-                    TextField("Street and number", text: binding(\.address))
+                    TextField("Street and number", text: binding(\.address), axis: .vertical)
+                        .lineLimit(1...3)
                         .textFieldStyle(.roundedBorder)
                 }
 

@@ -11,6 +11,8 @@ struct GrandTotalMigrationSheet: View {
     @State private var isAnalyzing = false
     @State private var isApplying = false
     @State private var preview: MigrationDryRunPreview?
+    @State private var selectedKinds: Set<MigrationEntityKind> = Set(MigrationEntityKind.allCases)
+    @State private var forceUpdateUnchanged = false
     @State private var overwriteIds: Set<String> = []
     @State private var applyReport: MigrationApplyReport?
     @State private var localError: String?
@@ -69,7 +71,7 @@ struct GrandTotalMigrationSheet: View {
             }
         }
         .padding(20)
-        .frame(width: 660, height: 560)
+        .frame(width: 680, height: 610)
         .onAppear {
             let defaultGT = FileManager.default.homeDirectoryForCurrentUser
                 .appendingPathComponent("Documents/Work/GT.grandtotal")
@@ -81,49 +83,101 @@ struct GrandTotalMigrationSheet: View {
 
     @ViewBuilder
     private func previewView(_ preview: MigrationDryRunPreview) -> some View {
+        let totals = preview.totals(for: selectedKinds)
+        let visibleConflicts = preview.conflicts.filter { selectedKinds.contains($0.kind) }
+        let selectedOverwrites = overwriteIds.filter { id in visibleConflicts.contains(where: { $0.id == id }) }
+        let hasWorkToApply =
+            !selectedKinds.isEmpty && (
+                totals.new > 0 ||
+                totals.updates > 0 ||
+                !selectedOverwrites.isEmpty ||
+                (forceUpdateUnchanged && totals.unchanged > 0) ||
+                selectedKinds.contains(.profileAndSettings)
+            )
+
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
                 HStack(spacing: 12) {
-                    KPICardView(title: "New Records", value: "\(preview.totalNew)", icon: "plus.circle", tint: .green)
-                    KPICardView(title: "Safe Updates", value: "\(preview.totalUpdates)", icon: "arrow.triangle.2.circlepath", tint: .blue)
-                    KPICardView(title: "Unchanged", value: "\(preview.totalUnchanged)", icon: "checkmark.circle", tint: .secondary)
-                    KPICardView(title: "Conflicts", value: "\(preview.conflicts.count)", icon: "exclamationmark.triangle", tint: preview.conflicts.isEmpty ? .secondary : .orange)
+                    KPICardView(title: "New Records", value: "\(totals.new)", icon: "plus.circle", tint: ChiffresTheme.positive)
+                    KPICardView(title: "Safe Updates", value: "\(totals.updates)", icon: "arrow.triangle.2.circlepath", tint: ChiffresTheme.inkPrimary)
+                    KPICardView(title: "Unchanged", value: "\(totals.unchanged)", icon: "checkmark.circle", tint: ChiffresTheme.inkSecondary)
+                    KPICardView(
+                        title: "Conflicts",
+                        value: "\(totals.conflicts)",
+                        icon: "exclamationmark.triangle",
+                        tint: totals.conflicts == 0 ? ChiffresTheme.inkSecondary : ChiffresTheme.warning,
+                        emphasizeAccent: totals.conflicts > 0
+                    )
                 }
 
-                GroupBox("Breakdown") {
-                    Grid(alignment: .leading, horizontalSpacing: 16, verticalSpacing: 6) {
-                        GridRow {
-                            Text("Entity").fontWeight(.semibold)
-                            Text("New").fontWeight(.semibold)
-                            Text("Update").fontWeight(.semibold)
-                            Text("Unchanged").fontWeight(.semibold)
-                            Text("Skipped").fontWeight(.semibold)
+                GroupBox {
+                    VStack(alignment: .leading, spacing: 10) {
+                        HStack {
+                            Text("Choose What to Migrate")
+                                .font(.callout.weight(.semibold))
+                            Spacer()
+                            Button("Select All") { selectedKinds = Set(MigrationEntityKind.allCases) }
+                                .buttonStyle(.chiffresGhost)
+                                .controlSize(.small)
+                            Button("Clients Only") { selectedKinds = [.clients] }
+                                .buttonStyle(.chiffresGhost)
+                                .controlSize(.small)
+                            Button("None") { selectedKinds = [] }
+                                .buttonStyle(.chiffresGhost)
+                                .controlSize(.small)
                         }
+
+                        Grid(alignment: .leading, horizontalSpacing: 16, verticalSpacing: 6) {
+                            GridRow {
+                                Text("Entity").fontWeight(.semibold)
+                                Text("New").fontWeight(.semibold)
+                                Text("Update").fontWeight(.semibold)
+                                Text("Unchanged").fontWeight(.semibold)
+                                Text("Skipped").fontWeight(.semibold)
+                            }
+                            Divider()
+                            selectableCountRow(.clients, preview.clients)
+                            selectableCountRow(.projects, preview.projects)
+                            selectableCountRow(.catalogItems, preview.catalogItems)
+                            selectableCountRow(.estimates, preview.estimates)
+                            selectableCountRow(.invoices, preview.invoices)
+                            selectableCountRow(.payments, preview.payments)
+                            selectableCountRow(.followUpsAndLogs, preview.historicalFollowUps)
+                        }
+                        .font(.callout.monospacedDigit())
+
                         Divider()
-                        countRow("Clients", preview.clients)
-                        countRow("Projects", preview.projects)
-                        countRow("Catalog Items", preview.catalogItems)
-                        countRow("Estimates", preview.estimates)
-                        countRow("Invoices", preview.invoices)
-                        countRow("Payments", preview.payments)
-                        countRow("Archived Reminders", preview.historicalFollowUps)
+
+                        HStack(spacing: 12) {
+                            Toggle(isOn: kindBinding(.profileAndSettings)) {
+                                Text("Profile, Currencies & Brand Assets")
+                                    .font(.callout)
+                            }
+                            .toggleStyle(.checkbox)
+
+                            Spacer()
+
+                            HStack(spacing: 10) {
+                                Label(preview.hasLogoAsset ? "Logo" : "No logo", systemImage: preview.hasLogoAsset ? "checkmark.seal.fill" : "minus.circle")
+                                    .foregroundStyle(preview.hasLogoAsset ? ChiffresTheme.positive : ChiffresTheme.inkTertiary)
+                                Label(preview.hasSignatureAsset ? "Signature" : "No signature", systemImage: preview.hasSignatureAsset ? "checkmark.seal.fill" : "minus.circle")
+                                    .foregroundStyle(preview.hasSignatureAsset ? ChiffresTheme.positive : ChiffresTheme.inkTertiary)
+                            }
+                            .font(.caption)
+                        }
+
+                        Toggle("Re-import unchanged records for checked entities (still skips locally modified conflicts)", isOn: $forceUpdateUnchanged)
+                            .toggleStyle(.checkbox)
+                            .font(.caption)
+                            .foregroundStyle(ChiffresTheme.inkSecondary)
                     }
-                    .font(.callout.monospacedDigit())
                     .padding(6)
                 }
 
-                HStack(spacing: 16) {
-                    Label(preview.hasLogoAsset ? "Vector Logo detected" : "No logo found", systemImage: preview.hasLogoAsset ? "checkmark.seal.fill" : "minus.circle")
-                        .foregroundStyle(preview.hasLogoAsset ? .green : .secondary)
-                    Label(preview.hasSignatureAsset ? "Vector Signature detected" : "No signature found", systemImage: preview.hasSignatureAsset ? "checkmark.seal.fill" : "minus.circle")
-                        .foregroundStyle(preview.hasSignatureAsset ? .green : .secondary)
-                }
-                .font(.caption)
-
-                if !preview.conflicts.isEmpty {
+                if !visibleConflicts.isEmpty {
                     GroupBox("Locally Modified Conflicts (skipped by default — check to overwrite from GrandTotal)") {
                         VStack(alignment: .leading, spacing: 6) {
-                            ForEach(preview.conflicts) { conflict in
+                            ForEach(visibleConflicts) { conflict in
                                 Toggle(isOn: Binding(
                                     get: { overwriteIds.contains(conflict.id) },
                                     set: { checked in
@@ -142,6 +196,9 @@ struct GrandTotalMigrationSheet: View {
         }
 
         HStack {
+            Text("\(selectedKinds.count) of \(MigrationEntityKind.allCases.count) categories selected")
+                .font(.caption)
+                .foregroundStyle(ChiffresTheme.inkSecondary)
             Spacer()
             if isApplying {
                 ProgressView().controlSize(.small)
@@ -149,18 +206,34 @@ struct GrandTotalMigrationSheet: View {
             }
             Button("Apply Migration") { runApply() }
                 .buttonStyle(.chiffresPrimary)
-                .disabled(isApplying || (preview.totalNew == 0 && preview.totalUpdates == 0 && overwriteIds.isEmpty))
+                .disabled(isApplying || !hasWorkToApply)
         }
     }
 
-    private func countRow(_ label: String, _ counts: MigrationEntityCounts) -> some View {
-        GridRow {
-            Text(label)
-            Text("\(counts.toInsert)").foregroundStyle(counts.toInsert > 0 ? .green : .secondary)
-            Text("\(counts.toUpdate)").foregroundStyle(counts.toUpdate > 0 ? .blue : .secondary)
-            Text("\(counts.unchanged)").foregroundStyle(.secondary)
-            Text("\(counts.skippedLocallyModified)").foregroundStyle(counts.skippedLocallyModified > 0 ? .orange : .secondary)
+    private func kindBinding(_ kind: MigrationEntityKind) -> Binding<Bool> {
+        Binding(
+            get: { selectedKinds.contains(kind) },
+            set: { checked in
+                if checked { selectedKinds.insert(kind) } else { selectedKinds.remove(kind) }
+            }
+        )
+    }
+
+    private func selectableCountRow(_ kind: MigrationEntityKind, _ counts: MigrationEntityCounts) -> some View {
+        let isIncluded = selectedKinds.contains(kind)
+        return GridRow {
+            Toggle(kind.displayName, isOn: kindBinding(kind))
+                .toggleStyle(.checkbox)
+            Text("\(counts.toInsert)")
+                .foregroundStyle(isIncluded && counts.toInsert > 0 ? ChiffresTheme.positive : ChiffresTheme.inkTertiary)
+            Text("\(counts.toUpdate)")
+                .foregroundStyle(isIncluded && counts.toUpdate > 0 ? ChiffresTheme.inkPrimary : ChiffresTheme.inkTertiary)
+            Text("\(counts.unchanged)")
+                .foregroundStyle(ChiffresTheme.inkTertiary)
+            Text("\(counts.skippedLocallyModified)")
+                .foregroundStyle(isIncluded && counts.skippedLocallyModified > 0 ? ChiffresTheme.warning : ChiffresTheme.inkTertiary)
         }
+        .opacity(isIncluded ? 1.0 : 0.45)
     }
 
     @ViewBuilder
@@ -248,6 +321,8 @@ struct GrandTotalMigrationSheet: View {
         guard let url = bundleURL, let store = appState.store else { return }
         let pkg = appState.package
         let overwrites = overwriteIds
+        let kinds = selectedKinds
+        let forceUnchanged = forceUpdateUnchanged
         isApplying = true
         localError = nil
         Task.detached {
@@ -256,7 +331,9 @@ struct GrandTotalMigrationSheet: View {
                     from: url,
                     package: pkg,
                     store: store,
-                    overwriteExternalIds: overwrites
+                    overwriteExternalIds: overwrites,
+                    includedKinds: kinds,
+                    forceUpdateUnchanged: forceUnchanged
                 )
                 await MainActor.run {
                     self.applyReport = report
