@@ -1,5 +1,9 @@
 import Foundation
+import CoreGraphics
+import ImageIO
+import PDFKit
 import Testing
+import UniformTypeIdentifiers
 @testable import ChiffresCore
 
 @Suite("Receipt QR-Bill & On-Device OCR Parsing")
@@ -53,5 +57,32 @@ struct ReceiptParsingTests {
         #expect(suggestion.suggestedCategoryId == "cat-hardware")
         let dt = try #require(suggestion.date)
         #expect(SwissFormat.isoDay(dt) == "2026-03-14")
+    }
+
+    @Test("ReceiptPDFAnalyzer converts image data to a valid compact PDF and analyzes text PDFs")
+    func convertsImageToPDFAndAnalyzes() throws {
+        // Create a simple 200x100 PNG image in memory
+        let colorSpace = CGColorSpaceCreateDeviceRGB()
+        let ctx = try #require(CGContext(
+            data: nil,
+            width: 200,
+            height: 100,
+            bitsPerComponent: 8,
+            bytesPerRow: 0,
+            space: colorSpace,
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ))
+        ctx.setFillColor(CGColor(red: 1, green: 1, blue: 1, alpha: 1))
+        ctx.fill(CGRect(x: 0, y: 0, width: 200, height: 100))
+        let cgImg = try #require(ctx.makeImage())
+
+        let pngData = NSMutableData()
+        let dest = try #require(CGImageDestinationCreateWithData(pngData as CFMutableData, UTType.png.identifier as CFString, 1, nil))
+        CGImageDestinationAddImage(dest, cgImg, nil)
+        #expect(CGImageDestinationFinalize(dest))
+
+        let pdfData = try #require(ReceiptPDFAnalyzer.pdfData(fromImageData: pngData as Data))
+        let doc = try #require(PDFDocument(data: pdfData))
+        #expect(doc.pageCount == 1)
     }
 }

@@ -21,6 +21,7 @@ struct ExpenseInspectorPane: View {
     @State private var status: ExpenseStatus
     @State private var attachments: [ExpenseAttachment] = []
     @State private var selectedAttachmentId: String?
+    @State private var isDropTargeted: Bool = false
 
     init(
         expense: Expense,
@@ -95,6 +96,38 @@ struct ExpenseInspectorPane: View {
             if selectedAttachmentId == nil || !attachments.contains(where: { $0.id == selectedAttachmentId }) {
                 selectedAttachmentId = attachments.first?.id
             }
+        }
+        .overlay {
+            if isDropTargeted {
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .fill(ChiffresTheme.vermilion.opacity(0.08))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                            .strokeBorder(
+                                ChiffresTheme.vermilion,
+                                style: StrokeStyle(lineWidth: 2, dash: [7, 5])
+                            )
+                    )
+                    .overlay {
+                        VStack(spacing: 8) {
+                            Image(systemName: "paperclip.badge.ellipsis")
+                                .font(.system(size: 28, weight: .medium))
+                                .foregroundStyle(ChiffresTheme.vermilion)
+                            Text("Drop to attach to this expense")
+                                .font(.headline)
+                            Text("PDFs and images are archived as PDF")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                        .padding(20)
+                        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    }
+                    .padding(10)
+                    .allowsHitTesting(false)
+            }
+        }
+        .onDrop(of: [.fileURL], isTargeted: $isDropTargeted) { providers in
+            handleDroppedAttachmentProviders(providers)
         }
     }
 
@@ -328,7 +361,7 @@ struct ExpenseInspectorPane: View {
                 ContentUnavailableView(
                     "No Receipt Attached",
                     systemImage: "doc.viewfinder",
-                    description: Text("Scan from your iPhone or click Attach… to link a PDF or photo.")
+                    description: Text("Drop a PDF or image here, scan from iPhone, or click Attach…")
                 )
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .background(ChiffresTheme.canvas)
@@ -384,22 +417,93 @@ struct ExpenseInspectorPane: View {
     }
 
     private func attachFileFromMac() {
-        guard let store = appState.store else { return }
         let panel = NSOpenPanel()
-        panel.allowedContentTypes = [.pdf, .png, .jpeg, .heic]
+        panel.allowedContentTypes = [.pdf, .png, .jpeg, .heic, .tiff]
         panel.allowsMultipleSelection = true
-        if panel.runModal() == .OK {
-            for url in panel.urls {
-                if let data = try? Data(contentsOf: url) {
-                    let isPDF = url.pathExtension.lowercased() == "pdf"
-                    let mime = isPDF ? "application/pdf" : "image/jpeg"
-                    if let att = try? store.addAttachment(toExpense: expense, data: data, originalFilename: url.lastPathComponent, mimeType: mime) {
-                        attachments.append(att)
-                        selectedAttachmentId = att.id
-                    }
+        if panel.runModal() == .OK, !panel.urls.isEmpty {
+            attachReceiptURLs(panel.urls)
+        }
+    }
+
+    private func handleDroppedAttachmentProviders(_ providers: [NSItemProvider]) -> Bool {
+        let fileProviders = providers.filter { $0.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier) }
+        guard !fileProviders.isEmpty else { return false }
+
+        Task {
+            var urls: [URL] = []
+            for provider in fileProviders {
+                if let url = await loadFileURL(from: provider), Self.isSupportedAttachmentURL(url) {
+                    urls.append(url)
                 }
             }
-            appState.reloadAll()
+            if !urls.isEmpty {
+                attachReceiptURLs(urls)
+            } else {
+                appState.showToast("Only PDF and image files can be attached")
+            }
+        }
+        return true
+    }
+
+    private func loadFileURL(from provider: NSItemProvider) async -> URL? {
+        await withCheckedContinuation { continuation in
+            provider.loadItem(forTypeIdentifier: UTType.fileURL.identifier, options: nil) { item, _ in
+                if let data = item as? Data, let url = URL(dataRepresentation: data, relativeTo: nil) {
+                    continuation.resume(returning: url)
+                } else if let url = item as? URL {
+                    continuation.resume(returning: url)
+                } else {
+                    continuation.resume(returning: nil)
+                }
+            }
+        }
+    }
+
+    private static func isSupportedAttachmentURL(_ url: URL) -> Bool {
+        guard let type = UTType(filenameExtension: url.pathExtension) else { return false }
+        return type.conforms(to: .pdf) || type.conforms(to: .image)
+    }
+
+    private func attachReceiptURLs(_ urls: [URL]) {
+        guard let store = appState.store else { return }
+        let supportedURLs = urls.filter(Self.isSupportedAttachmentURL)
+        guard !supportedURLs.isEmpty else { return }
+
+        let targetExpense = expense
+        Task {
+            let converted: [(Data, String)] = await Task.detached(priority: .userInitiated) {
+                var items: [(Data, String)] = []
+                for url in supportedURLs {
+                    guard let rawData = try? Data(contentsOf: url) else { continue }
+                    let type = UTType(filenameExtension: url.pathExtension)
+                    if type?.conforms(to: .pdf) == true {
+                        items.append((rawData, url.lastPathComponent))
+                    } else if let pdfData = ReceiptPDFAnalyzer.pdfData(fromImageData: rawData) {
+                        items.append((pdfData, "\(url.deletingPathExtension().lastPathComponent).pdf"))
+                    }
+                }
+                return items
+            }.value
+
+            guard !converted.isEmpty else { return }
+
+            var addedCount = 0
+            for (pdfData, filename) in converted {
+                if let att = try? store.addAttachment(
+                    toExpense: targetExpense,
+                    data: pdfData,
+                    originalFilename: filename,
+                    mimeType: "application/pdf"
+                ) {
+                    attachments.append(att)
+                    selectedAttachmentId = att.id
+                    addedCount += 1
+                }
+            }
+            if addedCount > 0 {
+                appState.reloadAll()
+                appState.showToast(addedCount == 1 ? "Attached receipt PDF" : "Attached \(addedCount) receipt PDFs")
+            }
         }
     }
 

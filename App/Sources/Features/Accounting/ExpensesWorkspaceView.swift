@@ -13,6 +13,8 @@ struct ExpensesWorkspaceView: View {
     @State private var filter: ExpenseListFilter = .all
     @State private var searchText: String = ""
     @State private var showCategoriesSheet: Bool = false
+    @State private var isDropTargeted: Bool = false
+    @State private var isImportingReceipts: Bool = false
 
     // Compact quick-add bar
     @State private var quickLabel: String = ""
@@ -166,6 +168,22 @@ struct ExpensesWorkspaceView: View {
             Button { importExpensesCSV() } label: {
                 Label("Import CSV…", systemImage: "square.and.arrow.down")
             }
+
+            if isImportingReceipts {
+                HStack(spacing: 6) {
+                    ProgressView()
+                        .controlSize(.small)
+                    Text("Analyzing…")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                .padding(.horizontal, 8)
+            } else {
+                Button { importReceiptPDFs() } label: {
+                    Label("Import PDF…", systemImage: "doc.badge.plus")
+                }
+                .buttonStyle(.chiffresPrimary)
+            }
         }
         .padding(.horizontal, 18)
         .padding(.vertical, 12)
@@ -255,8 +273,8 @@ struct ExpensesWorkspaceView: View {
                     filter == .pending ? "No Pending Receipts" : "No Expenses",
                     systemImage: filter == .pending ? "checkmark.circle" : "receipt",
                     description: Text(filter == .pending
-                        ? "Scanned receipts from iPhone appear here for review."
-                        : "Add an expense above, scan from iPhone, or import a CSV.")
+                        ? "Drop a PDF here, click Import PDF…, or scan from iPhone."
+                        : "Add an expense above, drop a PDF, scan from iPhone, or import a CSV.")
                 )
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
@@ -294,6 +312,39 @@ struct ExpensesWorkspaceView: View {
             }
         }
         .background(ChiffresTheme.canvas)
+        .overlay {
+            if isDropTargeted {
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .fill(ChiffresTheme.vermilion.opacity(0.08))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                            .strokeBorder(
+                                ChiffresTheme.vermilion,
+                                style: StrokeStyle(lineWidth: 2, dash: [7, 5])
+                            )
+                    )
+                    .overlay {
+                        VStack(spacing: 8) {
+                            Image(systemName: "doc.badge.plus")
+                                .font(.system(size: 28, weight: .medium))
+                                .foregroundStyle(ChiffresTheme.vermilion)
+                            Text("Drop PDF or image")
+                                .font(.headline)
+                            Text("Creates a Pending Review expense with QR-bill & OCR")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                                .multilineTextAlignment(.center)
+                        }
+                        .padding(20)
+                        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    }
+                    .padding(10)
+                    .allowsHitTesting(false)
+            }
+        }
+        .onDrop(of: [.fileURL], isTargeted: $isDropTargeted) { providers in
+            handleDroppedFileProviders(providers)
+        }
     }
 
     private func expenseListRow(_ exp: Expense) -> some View {
@@ -404,6 +455,174 @@ struct ExpensesWorkspaceView: View {
                 for e in parsed { try store.saveExpense(e) }
                 appState.reloadAll()
                 appState.showToast("Imported \(parsed.count) expense(s)")
+            } catch {
+                appState.errorAlertMessage = error.localizedDescription
+            }
+        }
+    }
+
+    private func importReceiptPDFs() {
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [.pdf, .png, .jpeg, .heic, .tiff]
+        panel.allowsMultipleSelection = true
+        panel.canChooseDirectories = false
+        panel.prompt = "Import"
+        if panel.runModal() == .OK, !panel.urls.isEmpty {
+            importReceiptURLs(panel.urls)
+        }
+    }
+
+    private func handleDroppedFileProviders(_ providers: [NSItemProvider]) -> Bool {
+        let fileProviders = providers.filter { $0.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier) }
+        guard !fileProviders.isEmpty else { return false }
+
+        Task {
+            var urls: [URL] = []
+            for provider in fileProviders {
+                if let url = await loadFileURL(from: provider), Self.isSupportedReceiptURL(url) {
+                    urls.append(url)
+                }
+            }
+            if !urls.isEmpty {
+                importReceiptURLs(urls)
+            } else {
+                appState.showToast("Only PDF and image files are supported")
+            }
+        }
+        return true
+    }
+
+    private func loadFileURL(from provider: NSItemProvider) async -> URL? {
+        await withCheckedContinuation { continuation in
+            provider.loadItem(forTypeIdentifier: UTType.fileURL.identifier, options: nil) { item, _ in
+                if let data = item as? Data, let url = URL(dataRepresentation: data, relativeTo: nil) {
+                    continuation.resume(returning: url)
+                } else if let url = item as? URL {
+                    continuation.resume(returning: url)
+                } else {
+                    continuation.resume(returning: nil)
+                }
+            }
+        }
+    }
+
+    private static func isSupportedReceiptURL(_ url: URL) -> Bool {
+        guard let type = UTType(filenameExtension: url.pathExtension) else { return false }
+        return type.conforms(to: .pdf) || type.conforms(to: .image)
+    }
+
+    private struct PreparedReceiptImport: Sendable {
+        let pdfData: Data
+        let filename: String
+        let suggestion: ReceiptExtractionSuggestion
+    }
+
+    private func importReceiptURLs(_ urls: [URL]) {
+        guard let store = appState.store else { return }
+        let supportedURLs = urls.filter(Self.isSupportedReceiptURL)
+        guard !supportedURLs.isEmpty else { return }
+
+        let categories = appState.expenseCategories
+        let historical = appState.expenses
+        let fallbackCategoryId = categories.first(where: { $0.id == "cat-other" && !$0.archived })?.id
+            ?? categories.first(where: { !$0.archived })?.id
+            ?? "cat-other"
+
+        isImportingReceipts = true
+
+        Task {
+            let prepared: [PreparedReceiptImport] = await Task.detached(priority: .userInitiated) {
+                var results: [PreparedReceiptImport] = []
+                for url in supportedURLs {
+                    guard let rawData = try? Data(contentsOf: url) else { continue }
+                    let type = UTType(filenameExtension: url.pathExtension)
+                    let pdfData: Data
+                    let filename: String
+                    if type?.conforms(to: .pdf) == true {
+                        pdfData = rawData
+                        filename = url.lastPathComponent
+                    } else if let converted = ReceiptPDFAnalyzer.pdfData(fromImageData: rawData) {
+                        pdfData = converted
+                        filename = "\(url.deletingPathExtension().lastPathComponent).pdf"
+                    } else {
+                        continue
+                    }
+
+                    let suggestion = ReceiptPDFAnalyzer.analyzePDF(
+                        data: pdfData,
+                        categories: categories,
+                        historicalExpenses: historical
+                    )
+                    results.append(PreparedReceiptImport(pdfData: pdfData, filename: filename, suggestion: suggestion))
+                }
+                return results
+            }.value
+
+            isImportingReceipts = false
+
+            guard !prepared.isEmpty else {
+                appState.errorAlertMessage = "Could not read or convert the selected file(s)."
+                return
+            }
+
+            var createdIds: [String] = []
+            var qrCount = 0
+            do {
+                for item in prepared {
+                    let s = item.suggestion
+                    if s.fromSwissQR { qrCount += 1 }
+                    let date = s.date ?? Date()
+                    let supplier = s.supplierLabel?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                    let catId = s.suggestedCategoryId ?? fallbackCategoryId
+
+                    var amountCHF: Decimal = 0
+                    var origAmount: Decimal?
+                    var origCurrency: String?
+                    if let amt = s.amount, amt > 0 {
+                        let curr = (s.currency ?? "CHF").uppercased()
+                        if curr == "CHF" {
+                            amountCHF = amt.rounded(scale: 2)
+                        } else {
+                            origAmount = amt.rounded(scale: 2)
+                            origCurrency = curr
+                        }
+                    }
+
+                    let created = Expense(
+                        expenseDate: date,
+                        label: supplier,
+                        categoryId: catId,
+                        amountCHF: amountCHF,
+                        notes: s.notes ?? "",
+                        status: .needsReview,
+                        originalAmount: origAmount,
+                        originalCurrency: origCurrency
+                    )
+                    try store.saveExpense(created)
+                    _ = try store.addAttachment(
+                        toExpense: created,
+                        data: item.pdfData,
+                        originalFilename: item.filename,
+                        mimeType: "application/pdf"
+                    )
+                    createdIds.append(created.id)
+                }
+
+                appState.reloadAll()
+                if filter == .reviewed {
+                    filter = .all
+                }
+                if let firstId = createdIds.first {
+                    selectedExpenseId = firstId
+                }
+
+                if createdIds.count == 1 {
+                    appState.showToast(qrCount > 0 ? "Imported receipt (Swiss QR-bill detected)" : "Imported receipt to Pending Review")
+                } else if qrCount > 0 {
+                    appState.showToast("Imported \(createdIds.count) receipts (\(qrCount) QR-bill)")
+                } else {
+                    appState.showToast("Imported \(createdIds.count) receipts to Pending Review")
+                }
             } catch {
                 appState.errorAlertMessage = error.localizedDescription
             }
