@@ -15,13 +15,16 @@ let appIconDir = assetsRoot.appendingPathComponent("AppIcon.appiconset", isDirec
 let iconPreviewDir = assetsRoot.appendingPathComponent("AppIconPreview.imageset", isDirectory: true)
 let brandMarkDir = assetsRoot.appendingPathComponent("BrandMark.imageset", isDirectory: true)
 
+let iosAppIconDir = repoRoot.appendingPathComponent("ChiffresIOS/Resources/Assets.xcassets/AppIcon.appiconset", isDirectory: true)
+
 let fm = FileManager.default
-for dir in [appIconDir, iconPreviewDir, brandMarkDir] {
+for dir in [appIconDir, iconPreviewDir, brandMarkDir, iosAppIconDir] {
     try fm.createDirectory(at: dir, withIntermediateDirectories: true)
 }
 
-func makeBitmapContext(size: Int) -> CGContext {
+func makeBitmapContext(size: Int, opaque: Bool = false) -> CGContext {
     let cs = CGColorSpace(name: CGColorSpace.sRGB)!
+    let alphaInfo: CGImageAlphaInfo = opaque ? .noneSkipLast : .premultipliedLast
     let ctx = CGContext(
         data: nil,
         width: size,
@@ -29,7 +32,7 @@ func makeBitmapContext(size: Int) -> CGContext {
         bitsPerComponent: 8,
         bytesPerRow: 0,
         space: cs,
-        bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        bitmapInfo: alphaInfo.rawValue
     )!
     ctx.interpolationQuality = .high
     ctx.setAllowsAntialiasing(true)
@@ -253,6 +256,57 @@ func renderAppIcon(size px: Int) -> CGContext {
     return ctx
 }
 
+/// Renders the full-bleed opaque iOS App Icon at `px` × `px` (iOS applies the squircle mask itself).
+func renderIOSAppIcon(size px: Int) -> CGContext {
+    let ctx = makeBitmapContext(size: px, opaque: true)
+    let s = CGFloat(px)
+    let fullRect = CGRect(x: 0, y: 0, width: s, height: s)
+
+    // 1. Full-bleed studio anodized obsidian-graphite gradient background
+    let cs = CGColorSpace(name: CGColorSpace.sRGB)!
+    let bgColors = [
+        CGColor(srgbRed: 0.185, green: 0.195, blue: 0.220, alpha: 1.0), // Top graphite sheen
+        CGColor(srgbRed: 0.105, green: 0.112, blue: 0.128, alpha: 1.0), // Mid obsidian
+        CGColor(srgbRed: 0.068, green: 0.072, blue: 0.085, alpha: 1.0)  // Deep base
+    ] as CFArray
+    let bgGrad = CGGradient(colorsSpace: cs, colors: bgColors, locations: [0.0, 0.52, 1.0])!
+    ctx.drawLinearGradient(
+        bgGrad,
+        start: CGPoint(x: s / 2, y: fullRect.maxY),
+        end: CGPoint(x: s / 2, y: fullRect.minY),
+        options: []
+    )
+
+    // Subtle radial top studio glow
+    let glowColors = [
+        CGColor(srgbRed: 1, green: 1, blue: 1, alpha: 0.095),
+        CGColor(srgbRed: 1, green: 1, blue: 1, alpha: 0.0)
+    ] as CFArray
+    let glowGrad = CGGradient(colorsSpace: cs, colors: glowColors, locations: [0.0, 1.0])!
+    ctx.drawRadialGradient(
+        glowGrad,
+        startCenter: CGPoint(x: s * 0.5, y: s * 0.96),
+        startRadius: 0,
+        endCenter: CGPoint(x: s * 0.5, y: s * 0.72),
+        endRadius: s * 0.68,
+        options: []
+    )
+
+    // 2. Centered minimalist calculator mark at the same proportion as macOS plateSize * 0.565
+    let ivory = CGColor(srgbRed: 0.972, green: 0.968, blue: 0.955, alpha: 1.0)
+    let swissVermilion = CGColor(srgbRed: 0.902, green: 0.286, blue: 0.212, alpha: 1.0) // #E64936
+    drawCalculatorGlyph(
+        in: ctx,
+        center: CGPoint(x: s / 2.0, y: s / 2.0),
+        height: s * 0.565,
+        primaryColor: ivory,
+        accentColor: swissVermilion,
+        withSubtleDepth: px >= 64
+    )
+
+    return ctx
+}
+
 // 1. Generate all 10 macOS AppIcon sizes
 let iconSpecs: [(size: Int, scale: Int, filename: String)] = [
     (16, 1, "icon_16x16.png"),
@@ -327,4 +381,7 @@ let markContents: [String: Any] = [
 try JSONSerialization.data(withJSONObject: markContents, options: [.prettyPrinted, .sortedKeys])
     .write(to: brandMarkDir.appendingPathComponent("Contents.json"))
 
-print("Generated AppIcon.appiconset (10 sizes), AppIconPreview.imageset, and BrandMark.imageset successfully.")
+// 4. Generate full-bleed opaque iOS AppIcon (1024x1024)
+try writePNG(renderIOSAppIcon(size: 1024), to: iosAppIconDir.appendingPathComponent("AppIcon-1024.png"))
+
+print("Generated macOS AppIcon.appiconset (10 sizes), iOS AppIcon-1024.png, AppIconPreview.imageset, and BrandMark.imageset successfully.")

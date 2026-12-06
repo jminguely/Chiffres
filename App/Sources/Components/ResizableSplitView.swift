@@ -38,7 +38,7 @@ struct ResizableSplitView<Leading: View, Trailing: View>: View {
 
             HStack(spacing: 0) {
                 leading()
-                    .frame(width: clampedLeading, height: geo.size.height)
+                    .frame(width: clampedLeading, height: geo.size.height, alignment: .topLeading)
                     .clipped()
 
                 ZStack {

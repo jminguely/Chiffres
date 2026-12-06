@@ -20,12 +20,16 @@ struct RecurringTemplatesView: View {
                 HStack {
                     Text("Recurring (\(appState.recurringTemplates.count))")
                         .font(.headline)
+                        .foregroundStyle(ChiffresTheme.inkPrimary)
                     Spacer()
                     Button { createNew() } label: { Label("New", systemImage: "plus") }
                         .buttonStyle(.chiffresPrimaryCompact)
                 }
                 .padding(14)
-                Divider()
+
+                Rectangle()
+                    .fill(ChiffresTheme.hairline)
+                    .frame(height: 1)
 
                 if appState.recurringTemplates.isEmpty {
                     ContentUnavailableView(
@@ -33,6 +37,7 @@ struct RecurringTemplatesView: View {
                         systemImage: "arrow.triangle.2.circlepath",
                         description: Text("Set up annual hosting & maintenance billing templates here.")
                     )
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else {
                     List(appState.recurringTemplates, selection: $selectedId) { tmpl in
                         VStack(alignment: .leading, spacing: 4) {
@@ -40,18 +45,19 @@ struct RecurringTemplatesView: View {
                                 Text(tmpl.name).fontWeight(.medium)
                                 Spacer()
                                 Text(tmpl.interval.displayName)
-                                    .font(.caption2)
-                                    .padding(.horizontal, 6)
+                                    .font(.caption2.weight(.medium))
+                                    .foregroundStyle(ChiffresTheme.inkSecondary)
+                                    .padding(.horizontal, 7)
                                     .padding(.vertical, 2)
-                                    .background(Color.accentColor.opacity(0.14), in: Capsule())
+                                    .background(ChiffresTheme.surfaceSubtle, in: Capsule())
                             }
                             Text(appState.clientName(for: tmpl.clientId))
                                 .font(.caption)
-                                .foregroundStyle(.secondary)
+                                .foregroundStyle(ChiffresTheme.inkSecondary)
                             HStack {
                                 Text("Next: \(SwissFormat.date(tmpl.nextDueDate))")
                                     .font(.caption2)
-                                    .foregroundStyle(tmpl.nextDueDate <= Date() ? .orange : .secondary)
+                                    .foregroundStyle(tmpl.nextDueDate <= Date() ? ChiffresTheme.warning : ChiffresTheme.inkSecondary)
                                 Spacer()
                                 Text(SwissFormat.amount(tmpl.estimatedTotal, currency: tmpl.currencyCode))
                                     .font(.caption.weight(.semibold).monospacedDigit())
@@ -64,6 +70,8 @@ struct RecurringTemplatesView: View {
                     .listStyle(.inset)
                 }
             }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+            .background(ChiffresTheme.surface)
         } trailing: {
             // Right: Editor
             if let tmpl = draft {
