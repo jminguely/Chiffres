@@ -18,6 +18,7 @@ public struct Document: Codable, Hashable, Sendable, Identifiable, FetchableReco
     public var layoutId: String?
     public var paymentMethodId: String?
     public var sourceEstimateId: String?
+    public var recurringTemplateId: String?
     public var billingFraction: String? // e.g. "0.5" for 50% deposit invoice
     public var issueDate: Date
     public var sentDate: Date?
@@ -57,6 +58,7 @@ public struct Document: Codable, Hashable, Sendable, Identifiable, FetchableReco
         layoutId: String? = nil,
         paymentMethodId: String? = nil,
         sourceEstimateId: String? = nil,
+        recurringTemplateId: String? = nil,
         billingFraction: Decimal? = nil,
         issueDate: Date = Date(),
         sentDate: Date? = nil,
@@ -95,6 +97,7 @@ public struct Document: Codable, Hashable, Sendable, Identifiable, FetchableReco
         self.layoutId = layoutId
         self.paymentMethodId = paymentMethodId
         self.sourceEstimateId = sourceEstimateId
+        self.recurringTemplateId = recurringTemplateId
         self.billingFraction = billingFraction?.exactString
         self.issueDate = issueDate
         self.sentDate = sentDate

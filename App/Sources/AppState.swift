@@ -72,6 +72,7 @@ final class AppState {
     var selectedYear: Int = Calendar.current.component(.year, from: Date())
     var selectedDocumentId: String?
     var selectedVoucherId: String?
+    var selectedRecurringTemplateId: String?
     var globalSearchText: String = ""
 
     // Loaded state

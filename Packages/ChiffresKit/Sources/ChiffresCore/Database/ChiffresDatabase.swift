@@ -585,6 +585,13 @@ public final class ChiffresDatabase: Sendable {
             try db.create(index: "idx_vouchers_clientId", on: "vouchers", columns: ["clientId"])
         }
 
+        migrator.registerMigration("v8_document_recurring_link") { db in
+            try db.alter(table: "documents") { t in
+                t.add(column: "recurringTemplateId", .text).references("recurring_templates", onDelete: .setNull)
+            }
+            try db.create(index: "idx_documents_recurringTemplateId", on: "documents", columns: ["recurringTemplateId"])
+        }
+
         return migrator
     }
 }

@@ -901,6 +901,12 @@ public final class ChiffresStore: Sendable {
                 .replacingOccurrences(of: "{YYYY}", with: yearStr)
 
             let rate = currencies.first(where: { $0.code == tpl.currencyCode })?.rateDecimal ?? 1
+            let existingLayouts = try LayoutTemplate.fetchAll(db)
+            let validLayoutIds = Set(existingLayouts.map(\.id))
+            let candidateLayoutId = tpl.layoutId ?? profile.defaultInvoiceLayoutId ?? DefaultLayouts.factureId
+            let resolvedLayoutId = validLayoutIds.contains(candidateLayoutId)
+                ? candidateLayoutId
+                : existingLayouts.first(where: { !$0.archived && $0.documentKind == .invoice })?.id
 
             var doc = Document(
                 kind: .invoice,
@@ -911,8 +917,9 @@ public final class ChiffresStore: Sendable {
                 isLocked: false,
                 clientId: tpl.clientId,
                 projectId: tpl.projectId,
-                layoutId: tpl.layoutId ?? profile.defaultInvoiceLayoutId ?? DefaultLayouts.factureId,
+                layoutId: resolvedLayoutId,
                 paymentMethodId: tpl.paymentMethodId,
+                recurringTemplateId: tpl.id,
                 issueDate: issueDate,
                 dueDate: Calendar.current.date(byAdding: .day, value: tpl.paymentDays, to: issueDate),
                 paymentDays: tpl.paymentDays,
@@ -955,6 +962,123 @@ public final class ChiffresStore: Sendable {
             try tpl.save(db)
 
             return doc
+        }
+    }
+
+    /// Converts an existing Estimate or Invoice into a new `RecurringTemplate` in one step
+    /// and links the originating document to that template.
+    public func createRecurringTemplate(
+        fromDocumentId documentId: String,
+        interval: RecurringInterval = .yearly,
+        now: Date = Date()
+    ) throws -> RecurringTemplate {
+        try database.dbQueue.write { db in
+            guard var doc = try Document.fetchOne(db, key: documentId) else {
+                throw ChiffresError.notFound("Document \(documentId)")
+            }
+            guard let clientId = doc.clientId, !clientId.isEmpty else {
+                throw ChiffresError.invalidOperation("Assign a client to this \(doc.kind.displayName.lowercased()) before converting it to a recurring template.")
+            }
+
+            let client = try Client.fetchOne(db, key: clientId)
+            let profile = try BusinessProfile.fetchOne(db) ?? BusinessProfile()
+            let existingLayouts = try LayoutTemplate.fetchAll(db)
+            let validLayoutIds = Set(existingLayouts.map(\.id))
+
+            let rawItems = try DocumentItem
+                .filter(Column("documentId") == documentId)
+                .order(Column("sortOrder").asc, Column("createdAt").asc)
+                .fetchAll(db)
+
+            let yearStr = String(Calendar.current.component(.year, from: doc.issueDate))
+            func templatizeYear(_ s: String) -> String {
+                guard !s.isEmpty else { return s }
+                return s.replacingOccurrences(of: yearStr, with: "{YYYY}")
+            }
+
+            let itemDrafts: [RecurringItemDraft] = rawItems.compactMap { item in
+                switch item.kind {
+                case .cost, .title, .note:
+                    return RecurringItemDraft(
+                        kind: item.kind,
+                        title: templatizeYear(item.title),
+                        notes: templatizeYear(item.notes),
+                        quantity: item.quantityDecimal,
+                        unit: item.unit,
+                        unitPrice: item.unitPriceDecimal
+                    )
+                case .group, .subtotal, .dynamicCost, .pageBreak:
+                    return nil
+                }
+            }
+
+            let cleanedTitle = doc.title.trimmingCharacters(in: .whitespacesAndNewlines)
+            let templateName: String
+            if !cleanedTitle.isEmpty {
+                templateName = cleanedTitle
+            } else if let client {
+                templateName = "Recurring — \(client.displayName)"
+            } else {
+                templateName = "Recurring \(doc.kind.displayName)"
+            }
+
+            let invoiceTitle = cleanedTitle.isEmpty ? templateName : templatizeYear(cleanedTitle)
+
+            let candidateLayoutId: String? = (doc.kind == .invoice ? doc.layoutId : nil)
+                ?? client?.defaultInvoiceLayoutId
+                ?? profile.defaultInvoiceLayoutId
+                ?? DefaultLayouts.factureId
+            let resolvedLayoutId: String? = candidateLayoutId.flatMap { validLayoutIds.contains($0) ? $0 : nil }
+                ?? existingLayouts.first(where: { !$0.archived && $0.documentKind == .invoice })?.id
+
+            let nextDueDate: Date = (doc.kind == .invoice)
+                ? interval.nextDate(from: doc.issueDate)
+                : now
+
+            let template = RecurringTemplate(
+                name: templateName,
+                invoiceTitle: invoiceTitle,
+                clientId: clientId,
+                projectId: doc.projectId,
+                layoutId: resolvedLayoutId,
+                paymentMethodId: doc.paymentMethodId ?? client?.defaultPaymentMethodId,
+                currencyCode: doc.currencyCode,
+                language: doc.language,
+                interval: interval,
+                nextDueDate: nextDueDate,
+                lastGeneratedAt: doc.kind == .invoice ? doc.issueDate : nil,
+                paymentDays: doc.paymentDays,
+                isActive: true,
+                items: itemDrafts,
+                notes: doc.notes,
+                createdAt: now,
+                updatedAt: now
+            )
+
+            try template.insert(db)
+
+            doc.recurringTemplateId = template.id
+            doc.updatedAt = now
+            try doc.save(db)
+
+            return template
+        }
+    }
+
+    /// Links or unlinks an existing document (even if locked/sent/paid) to a recurring template.
+    public func setDocumentRecurringLink(documentId: String, recurringTemplateId: String?) throws {
+        try database.dbQueue.write { db in
+            guard var doc = try Document.fetchOne(db, key: documentId) else {
+                throw ChiffresError.notFound("Document \(documentId)")
+            }
+            if let tplId = recurringTemplateId {
+                guard try RecurringTemplate.fetchOne(db, key: tplId) != nil else {
+                    throw ChiffresError.notFound("Recurring template \(tplId)")
+                }
+            }
+            doc.recurringTemplateId = recurringTemplateId
+            doc.updatedAt = Date()
+            try doc.save(db)
         }
     }
 

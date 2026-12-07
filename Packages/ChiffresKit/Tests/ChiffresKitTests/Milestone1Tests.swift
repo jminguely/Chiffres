@@ -310,4 +310,69 @@ struct Milestone1Tests {
         #expect(inv.projectId == nil) // Project was not imported yet -> safely nil instead of FK crash
         #expect(inv.layoutId == nil)  // No layouts exist -> safely nil instead of FK crash
     }
+
+    @Test("Convert invoice to recurring template, auto-link generated invoices, and manually link/unlink historical documents")
+    func recurringConversionAndDocumentLinking() throws {
+        let db = try ChiffresDatabase.inMemory()
+        let store = ChiffresStore(database: db)
+
+        let client = Client(organization: "Atelier Nord", email: "info@nord.ch")
+        try store.saveClient(client, markLocallyModified: false)
+
+        // Create an invoice for 2026 with a line item
+        let issue2026 = SwissFormat.parseISODay("2026-03-15")!
+        var inv2026 = try store.createDraftDocument(kind: .invoice, clientId: client.id)
+        inv2026.title = "Hébergement 2026"
+        inv2026.issueDate = issue2026
+        let line = DocumentItem(
+            documentId: inv2026.id,
+            sortOrder: 0,
+            kind: .cost,
+            title: "Serveur annuel 2026",
+            quantity: 1,
+            unit: "an",
+            unitPrice: 240
+        )
+        _ = try store.saveDocument(inv2026, items: [line])
+
+        // Older 2025 invoice to link manually later
+        var inv2025 = try store.createDraftDocument(kind: .invoice, clientId: client.id)
+        inv2025.title = "Hébergement 2025"
+        inv2025.issueDate = SwissFormat.parseISODay("2025-03-15")!
+        _ = try store.saveDocument(inv2025, items: [])
+
+        // 1. Convert 2026 invoice to RecurringTemplate
+        let tpl = try store.createRecurringTemplate(fromDocumentId: inv2026.id, interval: .yearly)
+        #expect(tpl.clientId == client.id)
+        #expect(tpl.invoiceTitle == "Hébergement {YYYY}")
+        #expect(tpl.items.count == 1)
+        #expect(tpl.items.first?.title == "Serveur annuel {YYYY}")
+        #expect(tpl.items.first?.unitPriceDecimal == 240)
+        #expect(Calendar.current.component(.year, from: tpl.nextDueDate) == 2027)
+
+        // Originating invoice is automatically linked
+        let reloaded2026 = try #require(try store.fetchDocuments().first(where: { $0.id == inv2026.id }))
+        #expect(reloaded2026.recurringTemplateId == tpl.id)
+
+        // 2. Generate next invoice (2027) -> automatically linked with resolved year
+        let issue2027 = SwissFormat.parseISODay("2027-03-15")!
+        let inv2027 = try store.generateInvoice(fromRecurringId: tpl.id, issueDate: issue2027)
+        #expect(inv2027.recurringTemplateId == tpl.id)
+        #expect(inv2027.title == "Hébergement 2027")
+
+        // 3. Manually link & unlink 2025 invoice
+        try store.setDocumentRecurringLink(documentId: inv2025.id, recurringTemplateId: tpl.id)
+        let linked = try store.fetchDocuments().filter { $0.recurringTemplateId == tpl.id }
+        #expect(linked.count == 3)
+
+        try store.setDocumentRecurringLink(documentId: inv2025.id, recurringTemplateId: nil)
+        let afterUnlink = try store.fetchDocuments().filter { $0.recurringTemplateId == tpl.id }
+        #expect(afterUnlink.count == 2)
+
+        // 4. Deleting template sets recurringTemplateId to nil without deleting documents
+        try store.deleteRecurringTemplate(id: tpl.id)
+        let remainingDocs = try store.fetchDocuments()
+        #expect(remainingDocs.count == 3)
+        #expect(remainingDocs.allSatisfy { $0.recurringTemplateId == nil })
+    }
 }

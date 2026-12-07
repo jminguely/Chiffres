@@ -222,6 +222,28 @@ struct DocumentEditorView: View {
                     Text("\(doc.kind.displayName) \(doc.number.isEmpty ? "(Draft)" : doc.number)")
                         .font(.title3.weight(.semibold).monospacedDigit())
                     DocumentStatusBadge(document: doc)
+                    if let recId = doc.recurringTemplateId,
+                       let tpl = appState.recurringTemplates.first(where: { $0.id == recId }) {
+                        Button {
+                            appState.selectedRecurringTemplateId = tpl.id
+                            appState.selectedSection = .recurring
+                        } label: {
+                            HStack(spacing: 4) {
+                                Image(systemName: "arrow.triangle.2.circlepath")
+                                    .font(.system(size: 10, weight: .semibold))
+                                Text(tpl.name)
+                                    .font(.system(size: 11, weight: .medium))
+                                    .lineLimit(1)
+                            }
+                            .foregroundStyle(ChiffresTheme.inkSecondary)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 3)
+                            .background(ChiffresTheme.surfaceSubtle, in: Capsule())
+                            .overlay(Capsule().strokeBorder(ChiffresTheme.hairline, lineWidth: 0.75))
+                        }
+                        .buttonStyle(.plain)
+                        .help("Open linked recurring template")
+                    }
                 }
             }
 
@@ -249,6 +271,16 @@ struct DocumentEditorView: View {
                     Button("Mark Declined") { changeStatus(.declined) }
                     Button("Mark Expired") { changeStatus(.expired) }
                     Divider()
+                    if let recId = doc.recurringTemplateId,
+                       appState.recurringTemplates.contains(where: { $0.id == recId }) {
+                        Button("Open Recurring Template") {
+                            appState.selectedRecurringTemplateId = recId
+                            appState.selectedSection = .recurring
+                        }
+                    } else {
+                        Button("Make Recurring") { makeRecurring() }
+                            .disabled(doc.clientId == nil)
+                    }
                     Button("Duplicate as New Draft") { duplicateAsDraft() }
                     Button("Remove Estimate", role: .destructive) { deleteThisDocument() }
                 }
@@ -285,6 +317,16 @@ struct DocumentEditorView: View {
                     Button("Mark Sent") { changeStatus(.sent) }
                     Button("Cancel Invoice", role: .destructive) { changeStatus(.cancelled) }
                     Divider()
+                    if let recId = doc.recurringTemplateId,
+                       appState.recurringTemplates.contains(where: { $0.id == recId }) {
+                        Button("Open Recurring Template") {
+                            appState.selectedRecurringTemplateId = recId
+                            appState.selectedSection = .recurring
+                        }
+                    } else {
+                        Button("Make Recurring") { makeRecurring() }
+                            .disabled(doc.clientId == nil)
+                    }
                     Button("Duplicate as New Draft") { duplicateAsDraft() }
                     Button("Delete Document", role: .destructive) { deleteThisDocument() }
                 }
@@ -1081,6 +1123,23 @@ struct DocumentEditorView: View {
             appState.reloadAll()
             appState.selectedDocumentId = copyDoc.id
             appState.showToast("Duplicated as Draft \(copyDoc.number)")
+        } catch {
+            appState.errorAlertMessage = error.localizedDescription
+        }
+    }
+
+    private func makeRecurring() {
+        guard let store = appState.store else { return }
+        if !doc.isLocked {
+            saveAll()
+        }
+        do {
+            let tpl = try store.createRecurringTemplate(fromDocumentId: doc.id)
+            doc.recurringTemplateId = tpl.id
+            appState.reloadAll()
+            appState.selectedRecurringTemplateId = tpl.id
+            appState.selectedSection = .recurring
+            appState.showToast("Created recurring template “\(tpl.name)”")
         } catch {
             appState.errorAlertMessage = error.localizedDescription
         }
