@@ -648,7 +648,8 @@ struct CanvasBlockPreviewView: View {
 
                 lineText
                     .multilineTextAlignment(textAlignment)
-                    .frame(minHeight: exactLineHeight, maxHeight: exactLineHeight, alignment: frameAlignment)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(minHeight: exactLineHeight, alignment: frameAlignment)
             }
         }
         .frame(maxWidth: .infinity, alignment: frameAlignment)

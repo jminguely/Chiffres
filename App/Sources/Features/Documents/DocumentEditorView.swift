@@ -533,7 +533,8 @@ struct DocumentEditorView: View {
 
             if !doc.isLocked {
                 Button("Save") { saveAll() }
-                    .buttonStyle(.chiffresSecondary)
+                    .buttonStyle(.chiffresSecondaryCompact)
+                    .fixedSize()
                     .keyboardShortcut("s", modifiers: .command)
             }
 
@@ -543,7 +544,8 @@ struct DocumentEditorView: View {
                 } label: {
                     Label("Finalize & Lock", systemImage: "checkmark.seal")
                 }
-                .buttonStyle(.chiffresPrimary)
+                .buttonStyle(.chiffresPrimaryCompact)
+                .fixedSize()
             }
 
             if doc.kind == .estimate {
@@ -625,7 +627,8 @@ struct DocumentEditorView: View {
             } label: {
                 Label("Export PDF", systemImage: "square.and.arrow.up")
             }
-            .buttonStyle(.chiffresSecondary)
+            .buttonStyle(.chiffresSecondaryCompact)
+            .fixedSize()
             .keyboardShortcut("e", modifiers: .command)
 
             Button {

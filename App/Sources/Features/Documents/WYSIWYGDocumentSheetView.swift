@@ -319,7 +319,8 @@ struct WYSIWYGDocumentSheetView: View {
                 }
                 lineText
                     .multilineTextAlignment(tAlign)
-                    .frame(minHeight: exactLineHeight, maxHeight: exactLineHeight, alignment: fAlign)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(minHeight: exactLineHeight, alignment: fAlign)
             }
         }
         .frame(maxWidth: .infinity, alignment: fAlign)
@@ -359,6 +360,11 @@ struct WYSIWYGDocumentSheetView: View {
         let topLines = calculation.topLevelLines
 
         VStack(alignment: .leading, spacing: 0) {
+            if cfg.headerStyle == .hairline && cfg.showQuantityColumn {
+                Rectangle().fill(ruleColor).frame(height: 0.65)
+                    .padding(.bottom, 4)
+            }
+
             // Table Header Row (matches layout's real header style!)
             HStack(spacing: 6) {
                 if cfg.showQuantityColumn {
@@ -493,7 +499,7 @@ struct WYSIWYGDocumentSheetView: View {
                         .strokeBorder(isHovered ? ChiffresTheme.vermilion.opacity(0.28) : .clear, lineWidth: 0.75)
                 )
 
-                // Hover-reveal quiet row actions (move up/down, delete)
+                // Hover-reveal quiet row actions tucked cleanly in the right margin (never covers "Prix" or amounts)
                 if isHovered {
                     HStack(spacing: 2) {
                         if rowIndex > 0 {
@@ -505,9 +511,9 @@ struct WYSIWYGDocumentSheetView: View {
                         rowMiniIcon("trash", destructive: true) { onRemoveItem(itemId) }
                     }
                     .padding(2)
-                    .background(Color.white.opacity(0.95), in: Capsule())
+                    .background(Color.white.opacity(0.96), in: Capsule())
                     .overlay(Capsule().strokeBorder(ChiffresTheme.hairline, lineWidth: 0.75))
-                    .offset(x: 6, y: -10)
+                    .offset(x: 56, y: 2)
                 }
             }
             .onHover { hoveredItemId = $0 ? itemId : (hoveredItemId == itemId ? nil : hoveredItemId) }
