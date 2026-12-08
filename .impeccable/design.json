@@ -1,33 +1,96 @@
 {
-  "schema": 1,
-  "world": "SBB Timetable & Clock",
-  "mode": "operate",
-  "platforms": ["macos", "ios"],
-  "tokens": {
-    "color": {
-      "vermilion": { "light": "#D63B22", "dark": "#F2573D" },
-      "vermilionFill": { "light": "#D63B22", "dark": "#D63B22" },
-      "vermilionHover": { "light": "#BF321B", "dark": "#C9341C" },
-      "rail": { "light": "#EFEFF2", "dark": "#141417" },
-      "canvas": { "light": "#F6F6F8", "dark": "#0E0E10" },
-      "surface": { "light": "#FFFFFF", "dark": "#19191D" },
-      "surfaceSubtle": { "light": "#ECECF0", "dark": "#232329" },
-      "selection": { "light": "#FFFFFF", "dark": "#282830" },
-      "listSelection": { "light": "#EAEAEF", "dark": "#282830" },
-      "hairline": { "light": "#E2E2E7", "dark": "#2A2A32" },
-      "inkPrimary": { "light": "#111114", "dark": "#F4F4F6" },
-      "inkSecondary": { "light": "#5F606B", "dark": "#9A9BA6" },
-      "inkTertiary": { "light": "#6C6D79", "dark": "#868794" },
-      "positive": { "light": "#168A52", "dark": "#34C77B" },
-      "warning": { "light": "#9A5B00", "dark": "#E5A024" },
-      "critical": { "light": "#D63B22", "dark": "#F2573D" },
-      "info": { "light": "#52535E", "dark": "#A1A2AE" }
-    }
+  "schemaVersion": 2,
+  "generatedAt": "2026-12-08T10:39:00+01:00",
+  "title": "Design System: Chiffres",
+  "extensions": {
+    "colorMeta": {
+      "vermilion": {
+        "role": "primary",
+        "displayName": "Swiss Vermilion",
+        "canonical": "#D63B22",
+        "tonalRamp": ["#4A1109", "#781D11", "#A32A18", "#D63B22", "#E65A42", "#F28B79", "#F9C0B6", "#FDF0ED"]
+      },
+      "canvas": {
+        "role": "neutral",
+        "displayName": "Cool Alabaster Canvas",
+        "canonical": "#F6F6F8",
+        "tonalRamp": ["#0E0E10", "#19191D", "#2A2A32", "#5F606B", "#9A9BA6", "#E2E2E7", "#F6F6F8", "#FFFFFF"]
+      },
+      "ink-primary": {
+        "role": "neutral",
+        "displayName": "Obsidian Ink",
+        "canonical": "#111114",
+        "tonalRamp": ["#111114", "#282830", "#45464F", "#5F606B", "#868794", "#B6B7C0", "#E2E2E7", "#F4F4F6"]
+      }
+    },
+    "typographyMeta": {
+      "title": { "displayName": "Section Title", "purpose": "Workspace and card headings." },
+      "body": { "displayName": "Body Copy", "purpose": "Primary list rows, forms, and tabular numerals." },
+      "label": { "displayName": "Metadata Label", "purpose": "Section headers, inspector labels, and micro badges." }
+    },
+    "shadows": [
+      { "name": "card-light", "value": "0 2px 8px rgba(0, 0, 0, 0.035)", "purpose": "Subtle elevation on light-mode cards (none in dark mode)." }
+    ],
+    "motion": [
+      { "name": "button-press", "value": "ease-out 120ms", "purpose": "Crisp hover and press feedback on monochrome and primary buttons." }
+    ]
   },
-  "sources": [
-    "App/Sources/Theme/ChiffresTheme.swift",
-    "App/Sources/ContentView.swift",
-    "App/Sources/Components/StatusBadges.swift",
-    "ChiffresIOS/Sources/Theme/ChiffresTheme.swift"
-  ]
+  "components": [
+    {
+      "name": "Primary Button",
+      "kind": "button",
+      "refersTo": "button-primary",
+      "description": "Swiss Vermilion CTA — strictly once per workspace pane.",
+      "html": "<button class=\"ds-btn-primary\">Save Layout</button>",
+      "css": ".ds-btn-primary { background: #D63B22; color: #FFFFFF; font-family: -apple-system, sans-serif; font-size: 13px; font-weight: 600; padding: 6.5px 13px; border: none; border-radius: 8px; cursor: pointer; transition: background 0.12s ease-out, transform 0.12s ease-out; } .ds-btn-primary:hover { background: #BF321B; } .ds-btn-primary:active { transform: scale(0.98); }"
+    },
+    {
+      "name": "Secondary Button",
+      "kind": "button",
+      "refersTo": "button-secondary",
+      "description": "Crisp monochrome surface button with hairline border.",
+      "html": "<button class=\"ds-btn-secondary\">Duplicate</button>",
+      "css": ".ds-btn-secondary { background: #FFFFFF; color: #111114; font-family: -apple-system, sans-serif; font-size: 13px; font-weight: 500; padding: 6.5px 12px; border: 1px solid #E2E2E7; border-radius: 8px; cursor: pointer; transition: background 0.12s ease-out; } .ds-btn-secondary:hover { background: #ECECF0; }"
+    },
+    {
+      "name": "Micro-Dot Status Pill",
+      "kind": "chip",
+      "refersTo": "card",
+      "description": "Monochrome status pill carrying a 5.5pt semantic indicator dot.",
+      "html": "<span class=\"ds-pill\"><span class=\"ds-pill-dot\"></span>Paid</span>",
+      "css": ".ds-pill { display: inline-flex; align-items: center; gap: 6px; background: #ECECF0; color: #111114; border: 1px solid #E2E2E7; border-radius: 999px; padding: 3px 9px; font-family: -apple-system, sans-serif; font-size: 11px; font-weight: 500; } .ds-pill-dot { width: 5.5px; height: 5.5px; border-radius: 50%; background: #168A52; }"
+    },
+    {
+      "name": "Surface Card",
+      "kind": "card",
+      "refersTo": "card",
+      "description": "Elevated monochrome card with 1pt Swiss hairline border.",
+      "html": "<div class=\"ds-card\"><div class=\"ds-card-title\">Page & Theme</div><div class=\"ds-card-sub\">210 × 297 mm • A4 Portrait</div></div>",
+      "css": ".ds-card { background: #FFFFFF; border: 1px solid #E2E2E7; border-radius: 12px; padding: 14px; box-shadow: 0 2px 8px rgba(0,0,0,0.035); font-family: -apple-system, sans-serif; } .ds-card-title { font-size: 13px; font-weight: 600; color: #111114; } .ds-card-sub { font-size: 11px; color: #5F606B; margin-top: 3px; font-variant-numeric: tabular-nums; }"
+    }
+  ],
+  "narrative": {
+    "northStar": "SBB Timetable & Clock",
+    "overview": "Adaptive Swiss monochrome precision anchored on the Chiffres app icon: cool alabaster in Light Mode, deep obsidian graphite in Dark Mode, crisp 0.5–1pt hairlines, tabular financial numerals, custom monochrome chrome, and Swiss Vermilion strictly reserved as a fine precision touch.",
+    "keyCharacteristics": [
+      "Adaptive Light and Dark Mode backed by synchronized semantic tokens",
+      "Tabular monospaced numerals across all financial and measurement fields",
+      "Zero system blue; Swiss Vermilion strictly reserved as a precision touch"
+    ],
+    "rules": [
+      {
+        "name": "The One-Touch Vermilion Rule",
+        "body": "Swiss Vermilion appears at most once per workspace pane as a primary CTA and on micro-signals (active rail dot, overdue alert, smart guides). Never tint general controls or selection rows.",
+        "section": "colors"
+      }
+    ],
+    "dos": [
+      "Do use .monospacedDigit() on all financial figures, dates, durations, and millimeter coordinates.",
+      "Do use .focusEffectDisabled() on custom interactive canvases so macOS system blue focus rings never appear."
+    ],
+    "donts": [
+      "Don't introduce macOS system blue accents or rainbow status pills.",
+      "Don't nest elevated cards inside cards."
+    ]
+  }
 }

@@ -377,6 +377,9 @@ public struct VoucherLayoutConfig: Codable, Hashable, Sendable {
     public var footerNoteDE: String
     public var footerContactOverride: String
 
+    // Unified Free-Form Visual Canvas (optional for backward compatibility)
+    public var canvas: LayoutCanvas?
+
     public init(
         pageFormat: VoucherPageFormat = .a5Landscape,
         marginMm: Double = 8,
@@ -408,7 +411,8 @@ public struct VoucherLayoutConfig: Codable, Hashable, Sendable {
         footerNoteFR: String = "",
         footerNoteEN: String = "",
         footerNoteDE: String = "",
-        footerContactOverride: String = ""
+        footerContactOverride: String = "",
+        canvas: LayoutCanvas? = nil
     ) {
         self.pageFormat = pageFormat
         self.marginMm = marginMm
@@ -441,6 +445,7 @@ public struct VoucherLayoutConfig: Codable, Hashable, Sendable {
         self.footerNoteEN = footerNoteEN
         self.footerNoteDE = footerNoteDE
         self.footerContactOverride = footerContactOverride
+        self.canvas = canvas
     }
 
     public init(from decoder: Decoder) throws {
@@ -477,6 +482,11 @@ public struct VoucherLayoutConfig: Codable, Hashable, Sendable {
         self.footerNoteEN = try c.decodeIfPresent(String.self, forKey: .footerNoteEN) ?? d.footerNoteEN
         self.footerNoteDE = try c.decodeIfPresent(String.self, forKey: .footerNoteDE) ?? d.footerNoteDE
         self.footerContactOverride = try c.decodeIfPresent(String.self, forKey: .footerContactOverride) ?? d.footerContactOverride
+        self.canvas = try c.decodeIfPresent(LayoutCanvas.self, forKey: .canvas)
+    }
+
+    public func resolvedCanvas() -> LayoutCanvas {
+        canvas ?? LayoutCanvasSynthesizer.fromVoucherLayout(self)
     }
 
     public func eyebrow(for language: DocumentLanguage) -> String {

@@ -8,6 +8,8 @@ struct PDFPreviewView: NSViewRepresentable {
     func makeNSView(context: Context) -> PDFView {
         let view = PDFView()
         view.autoScales = true
+        view.minScaleFactor = 0.25
+        view.maxScaleFactor = 4.0
         view.displayMode = .singlePageContinuous
         view.displaysPageBreaks = true
         view.backgroundColor = NSColor.windowBackgroundColor

@@ -2,6 +2,7 @@ import Foundation
 import CoreGraphics
 import CoreText
 import ImageIO
+import ChiffresCore
 
 #if canImport(AppKit)
 import AppKit
@@ -41,27 +42,74 @@ enum PlatformGraphics {
     }
 
     static func font(family: String, size: CGFloat, bold: Bool) -> PlatformFont {
+        font(family: family, size: size, weight: bold ? .bold : .regular, italic: false)
+    }
+
+    static func font(family: String, size: CGFloat, weight: CanvasTextWeight, italic: Bool) -> PlatformFont {
+        let isBold = (weight == .bold || weight == .semibold)
         #if canImport(AppKit)
-        let weight: NSFont.Weight = bold ? .bold : .regular
-        if let custom = NSFont(name: bold ? "\(family)-Bold" : family, size: size) {
-            return custom
+        let nsWeight: NSFont.Weight = switch weight {
+        case .light: .light
+        case .regular: .regular
+        case .medium: .medium
+        case .semibold: .semibold
+        case .bold: .bold
         }
-        if let font = NSFontManager.shared.font(withFamily: family, traits: bold ? .boldFontMask : [], weight: bold ? 9 : 5, size: size) {
-            return font
+        let fmWeight: Int = switch weight {
+        case .light: 3
+        case .regular: 5
+        case .medium: 6
+        case .semibold: 8
+        case .bold: 9
         }
-        return NSFont.systemFont(ofSize: size, weight: weight)
-        #else
-        let candidateNames = bold ? ["\(family)-Bold", "\(family) Bold", family] : [family]
-        for name in candidateNames {
-            if let f = UIFont(name: name, size: size) {
-                if bold && !name.lowercased().contains("bold"),
-                   let desc = f.fontDescriptor.withSymbolicTraits(.traitBold) {
-                    return UIFont(descriptor: desc, size: size)
-                }
-                return f
+        var traits: NSFontTraitMask = []
+        if isBold { traits.insert(.boldFontMask) }
+        if italic { traits.insert(.italicFontMask) }
+
+        if family == "SF Pro" || family == "System" || family.isEmpty {
+            let base = NSFont.systemFont(ofSize: size, weight: nsWeight)
+            if italic {
+                return NSFontManager.shared.convert(base, toHaveTrait: .italicFontMask)
             }
+            return base
         }
-        return UIFont.systemFont(ofSize: size, weight: bold ? .bold : .regular)
+
+        if let f = NSFontManager.shared.font(withFamily: family, traits: traits, weight: fmWeight, size: size) {
+            return f
+        }
+        if let f = NSFont(name: family, size: size) {
+            var converted = f
+            if isBold { converted = NSFontManager.shared.convert(converted, toHaveTrait: .boldFontMask) }
+            if italic { converted = NSFontManager.shared.convert(converted, toHaveTrait: .italicFontMask) }
+            return converted
+        }
+        let fallback = NSFont.systemFont(ofSize: size, weight: nsWeight)
+        return italic ? NSFontManager.shared.convert(fallback, toHaveTrait: .italicFontMask) : fallback
+        #else
+        let uiWeight: UIFont.Weight = switch weight {
+        case .light: .light
+        case .regular: .regular
+        case .medium: .medium
+        case .semibold: .semibold
+        case .bold: .bold
+        }
+        if family == "SF Pro" || family == "System" || family.isEmpty {
+            let base = UIFont.systemFont(ofSize: size, weight: uiWeight)
+            if italic, let desc = base.fontDescriptor.withSymbolicTraits(.traitItalic) {
+                return UIFont(descriptor: desc, size: size)
+            }
+            return base
+        }
+        var symTraits: UIFontDescriptor.SymbolicTraits = []
+        if isBold { symTraits.insert(.traitBold) }
+        if italic { symTraits.insert(.traitItalic) }
+        let baseDesc = UIFontDescriptor(fontAttributes: [.family: family])
+        let finalDesc = symTraits.isEmpty ? baseDesc : (baseDesc.withSymbolicTraits(symTraits) ?? baseDesc)
+        let f = UIFont(descriptor: finalDesc, size: size)
+        if f.familyName.lowercased() == family.lowercased() || !f.familyName.isEmpty {
+            return f
+        }
+        return UIFont.systemFont(ofSize: size, weight: uiWeight)
         #endif
     }
 

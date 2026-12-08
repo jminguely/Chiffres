@@ -4,6 +4,7 @@ import UniformTypeIdentifiers
 import ChiffresCore
 import ChiffresPDF
 
+/// Unified Swiss-precision 3-column Visual Layout Designer for Invoices, Estimates, and Vouchers.
 struct LayoutEditorView: View {
     @Environment(AppState.self) private var appState
 
@@ -12,39 +13,172 @@ struct LayoutEditorView: View {
         case voucher(String)
     }
 
-    @State private var selection: LayoutSelection?
-    @State private var draftLayout: LayoutTemplate?
-    @State private var draftConfig: LayoutConfig = LayoutConfig()
-    @State private var previewLanguage: DocumentLanguage = .fr
-    @State private var previewPDFData: Data?
-    @State private var selectedInspectorTab: InspectorTab = .page
-
-    enum InspectorTab: String, CaseIterable, Identifiable {
-        case page = "Page"
-        case header = "Header"
-        case table = "Table"
-        case footer = "Footer"
-        case cgv = "CGV"
-
+    enum LeftDrawerTab: String, CaseIterable, Identifiable {
+        case layouts = "Layouts"
+        case layers = "Layers"
         var id: String { rawValue }
+    }
+
+    enum CenterViewMode: String, CaseIterable, Identifiable {
+        case design = "Design"
+        case pdf = "PDF Preview"
+        var id: String { rawValue }
+    }
+
+    @State private var selection: LayoutSelection?
+    @State private var leftTab: LeftDrawerTab = .layouts
+    @State private var centerMode: CenterViewMode = .design
+
+    // Active target drafts
+    @State private var draftDocLayout: LayoutTemplate?
+    @State private var draftDocConfig: LayoutConfig = LayoutConfig()
+    @State private var draftVoucherLayout: VoucherLayout?
+    @State private var draftVoucherConfig: VoucherLayoutConfig = VoucherLayoutConfig()
+    @State private var draftName: String = ""
+    @State private var draftIsDefault: Bool = false
+
+    // Shared interactive canvas state
+    @State private var editorState = CanvasEditorState()
+
+    // Live Preview & Auto-Save controls
+    @State private var previewLanguage: DocumentLanguage = .fr
+    @State private var previewVoucherType: VoucherType = .service
+    @State private var previewPDFData: Data?
+    @State private var isLoadingLayout: Bool = false
+    @State private var isAutoSaving: Bool = false
+    @State private var autoSaveTask: Task<Void, Never>? = nil
+
+    @State private var inspectorWidth: CGFloat = 316
+    @State private var inspectorDragStart: CGFloat? = nil
+    @State private var isHoveringInspectorDivider: Bool = false
+
+    private var activeMode: StudioTargetMode? {
+        if let doc = draftDocLayout { return .document(doc.documentKind) }
+        if draftVoucherLayout != nil { return .voucher }
+        return nil
     }
 
     var body: some View {
         ResizableSplitView(
-            initialLeadingWidth: 230,
+            initialLeadingWidth: 228,
             minLeadingWidth: 195,
-            maxLeadingWidth: 290,
-            minTrailingWidth: 740
+            maxLeadingWidth: 280,
+            minTrailingWidth: 680
         ) {
-            // Left: Named layouts list
-            VStack(spacing: 0) {
-                HStack {
-                    Text("Layouts")
-                        .font(.headline)
-                    Spacer()
+            leftColumn
+        } trailing: {
+            if let mode = activeMode {
+                VStack(spacing: 0) {
+                    // Unified 44pt Studio Header spanning Center + Inspector (Save & Duplicate never clip)
+                    studioHeaderBar(mode: mode)
+
+                    Divider()
+
+                    // Flexible Center Canvas + Resizable Right Inspector
+                    GeometryReader { geo in
+                        let clampedInspector = min(max(inspectorWidth, 296), min(420, max(296, geo.size.width - 360)))
+                        HStack(spacing: 0) {
+                            centerStudioPane(mode: mode)
+                                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                                .clipped()
+
+                            // Draggable divider for Right Inspector
+                            ZStack {
+                                Rectangle()
+                                    .fill(isHoveringInspectorDivider ? ChiffresTheme.inkSecondary.opacity(0.5) : ChiffresTheme.hairline)
+                                    .frame(width: 1)
+                            }
+                            .frame(width: 7, height: geo.size.height)
+                            .contentShape(Rectangle())
+                            .padding(.horizontal, -3)
+                            .zIndex(2)
+                            .onHover { hovering in
+                                isHoveringInspectorDivider = hovering
+                                if hovering { NSCursor.resizeLeftRight.push() } else { NSCursor.pop() }
+                            }
+                            .gesture(
+                                DragGesture(minimumDistance: 1)
+                                    .onChanged { value in
+                                        if inspectorDragStart == nil { inspectorDragStart = clampedInspector }
+                                        let proposed = (inspectorDragStart ?? clampedInspector) - value.translation.width
+                                        inspectorWidth = min(max(proposed, 296), 420)
+                                    }
+                                    .onEnded { _ in inspectorDragStart = nil }
+                            )
+
+                            CanvasInspectorPane(
+                                state: editorState,
+                                mode: mode,
+                                layoutName: $draftName,
+                                isDefaultLayout: $draftIsDefault,
+                                docConfig: $draftDocConfig,
+                                onUploadAsset: handleAssetUpload
+                            )
+                            .frame(width: clampedInspector, height: geo.size.height)
+                            .clipped()
+                        }
+                    }
+                }
+            } else {
+                ContentUnavailableView(
+                    "Select a Layout",
+                    systemImage: "rectangle.3.group",
+                    description: Text("Choose an invoice, estimate, or voucher layout on the left to open the visual studio.")
+                )
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background(ChiffresTheme.canvas)
+            }
+        }
+        .onAppear {
+            if selection == nil {
+                if let firstDoc = appState.layouts.first(where: { !$0.archived }) {
+                    selection = .document(firstDoc.id)
+                } else if let firstVoucher = appState.voucherLayouts.first(where: { !$0.archived }) {
+                    selection = .voucher(firstVoucher.id)
+                }
+            }
+            loadSelectedLayout()
+        }
+        .onChange(of: selection) { _, _ in
+            flushAutoSave()
+            loadSelectedLayout()
+        }
+        .onChange(of: centerMode) { _, newMode in
+            if newMode == .pdf { refreshRealPDFPreview() }
+        }
+        .onChange(of: previewLanguage) { _, _ in
+            if centerMode == .pdf { refreshRealPDFPreview() }
+        }
+        .onChange(of: previewVoucherType) { _, _ in
+            if centerMode == .pdf { refreshRealPDFPreview() }
+        }
+        .onChange(of: editorState.canvas) { _, _ in
+            if centerMode == .pdf { refreshRealPDFPreview() }
+            scheduleAutoSave()
+        }
+        .onChange(of: draftName) { _, _ in scheduleAutoSave() }
+        .onChange(of: draftIsDefault) { _, _ in scheduleAutoSave() }
+        .onChange(of: draftDocConfig) { _, _ in scheduleAutoSave() }
+        .onDisappear { flushAutoSave() }
+    }
+
+    // MARK: - Left Column (Layouts ↔ Layers)
+
+    private var leftColumn: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 8) {
+                Picker("Left Drawer", selection: $leftTab) {
+                    ForEach(LeftDrawerTab.allCases) { tab in
+                        Text(tab.rawValue).tag(tab)
+                    }
+                }
+                .labelsHidden()
+                .pickerStyle(.segmented)
+
+                if leftTab == .layouts {
                     Menu {
-                        Button("New Estimate Layout") { createLayout(kind: .estimate) }
-                        Button("New Invoice Layout") { createLayout(kind: .invoice) }
+                        Button("New Invoice Layout") { createDocumentLayout(kind: .invoice) }
+                        Button("New Estimate Layout") { createDocumentLayout(kind: .estimate) }
                         Divider()
                         Button("New Voucher Layout") { createVoucherLayout() }
                     } label: {
@@ -52,167 +186,77 @@ struct LayoutEditorView: View {
                     }
                     .menuStyle(.borderlessButton)
                     .fixedSize()
+                    .help("Create New Layout")
+                } else if let mode = activeMode {
+                    addBlockMenu(mode: mode)
                 }
-                .padding(.horizontal, 14)
-                .padding(.vertical, 12)
-
-                Divider()
-
-                List(selection: $selection) {
-                    Section("Estimates") {
-                        ForEach(appState.layouts.filter { $0.documentKind == .estimate && !$0.archived }) { layout in
-                            layoutRow(layout)
-                        }
-                    }
-                    Section("Invoices") {
-                        ForEach(appState.layouts.filter { $0.documentKind == .invoice && !$0.archived }) { layout in
-                            layoutRow(layout)
-                        }
-                    }
-                    Section("Vouchers") {
-                        ForEach(appState.voucherLayouts.filter { !$0.archived }) { vLayout in
-                            voucherLayoutRow(vLayout)
-                        }
-                    }
-                }
-                .listStyle(.inset)
             }
-        } trailing: {
-            if case .voucher(let vid) = selection,
-               let vLayout = appState.voucherLayouts.first(where: { $0.id == vid }) {
-                VoucherLayoutEditorPane(layout: vLayout) { duplicated in
-                    selection = .voucher(duplicated.id)
-                }
-                .id(vLayout.id)
-            } else if let layout = draftLayout {
-                ResizableSplitView(
-                    initialLeadingWidth: 410,
-                    minLeadingWidth: 360,
-                    maxLeadingWidth: 520,
-                    minTrailingWidth: 360
-                ) {
-                    // Center: Structured visual controls inspector
-                    VStack(spacing: 0) {
-                        HStack {
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(layout.name)
-                                    .font(.title3.weight(.semibold))
-                                    .lineLimit(1)
-                                Text(layout.documentKind.displayName + (layout.isDefault ? " • Default" : ""))
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
-                            }
-                            Spacer()
-                            Button("Duplicate") { duplicateSelected() }
-                            Button("Save Layout") { saveCurrentLayout() }
-                                .buttonStyle(.chiffresPrimary)
-                        }
-                        .padding(.horizontal, 14)
-                        .padding(.vertical, 12)
+            .padding(.horizontal, 12)
+            .frame(height: 44)
 
-                        Picker("Section", selection: $selectedInspectorTab) {
-                            ForEach(InspectorTab.allCases) { tab in
-                                Text(tab.rawValue).tag(tab)
-                            }
-                        }
-                        .labelsHidden()
-                        .pickerStyle(.segmented)
-                        .padding(.horizontal, 14)
-                        .padding(.bottom, 10)
+            Divider()
 
-                        Divider()
-
-                        ScrollView {
-                            VStack(alignment: .leading, spacing: 16) {
-                                switch selectedInspectorTab {
-                                case .page: pageAndTypographyInspector
-                                case .header: headerAndLogoInspector
-                                case .table: tableColumnsInspector
-                                case .footer: footerAndQRInspector
-                                case .cgv: cgvAnnexInspector
-                                }
-                            }
-                            .padding(16)
-                        }
-                    }
-                } trailing: {
-                    // Right: Live A4 multi-page PDFKit preview
-                    VStack(spacing: 0) {
-                        HStack(spacing: 10) {
-                            Label("Live A4 Preview", systemImage: "doc.viewfinder")
-                                .font(.subheadline.weight(.medium))
-                                .lineLimit(1)
-                            Spacer()
-                            Picker("Preview Language", selection: $previewLanguage) {
-                                ForEach(DocumentLanguage.allCases) { lang in
-                                    Text(lang.displayName).tag(lang)
-                                }
-                            }
-                            .labelsHidden()
-                            .pickerStyle(.segmented)
-                            .fixedSize()
-                        }
-                        .padding(.horizontal, 14)
-                        .padding(.vertical, 10)
-                        .background(.bar)
-
-                        Divider()
-
-                        PDFPreviewView(pdfData: previewPDFData)
-                    }
-                }
+            if leftTab == .layouts {
+                layoutsList
             } else {
-                ContentUnavailableView("Select a Layout", systemImage: "rectangle.3.group", description: Text("Choose a layout on the left to customize typography, columns, QR footer, and CGV annex."))
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                layersList
             }
         }
-        .onAppear {
-            if selection == nil {
-                if let firstDoc = appState.layouts.first {
-                    selection = .document(firstDoc.id)
-                } else if let firstVoucher = appState.voucherLayouts.first {
-                    selection = .voucher(firstVoucher.id)
+        .background(ChiffresTheme.surface)
+    }
+
+    private var layoutsList: some View {
+        List(selection: $selection) {
+            Section("Estimates") {
+                ForEach(appState.layouts.filter { $0.documentKind == .estimate && !$0.archived }) { layout in
+                    documentLayoutRow(layout)
                 }
             }
-            loadSelectedLayout()
+            Section("Invoices") {
+                ForEach(appState.layouts.filter { $0.documentKind == .invoice && !$0.archived }) { layout in
+                    documentLayoutRow(layout)
+                }
+            }
+            Section("Vouchers") {
+                ForEach(appState.voucherLayouts.filter { !$0.archived }) { vLayout in
+                    voucherLayoutRow(vLayout)
+                }
+            }
         }
-        .onChange(of: selection) { _, _ in loadSelectedLayout() }
-        .onChange(of: draftConfig) { _, _ in refreshLivePreview() }
-        .onChange(of: previewLanguage) { _, _ in refreshLivePreview() }
+        .listStyle(.inset)
     }
 
     @ViewBuilder
-    private func layoutRow(_ layout: LayoutTemplate) -> some View {
+    private func documentLayoutRow(_ layout: LayoutTemplate) -> some View {
         HStack {
             VStack(alignment: .leading, spacing: 2) {
-                Text(layout.name)
-                    .font(.body)
+                Text(layout.name).font(.body).lineLimit(1)
                 HStack(spacing: 4) {
                     if layout.config.showQuantityColumn {
-                        Text("4-col").font(.caption2).padding(.horizontal, 4).background(.secondary.opacity(0.15), in: Capsule())
+                        badgePill("4-col")
+                    }
+                    if layout.config.footerMode == .fullSwissQRBill {
+                        badgePill("SIX QR")
                     }
                     if layout.config.showCGVAnnex {
-                        Text("CGV").font(.caption2).padding(.horizontal, 4).background(.secondary.opacity(0.15), in: Capsule())
+                        badgePill("CGV")
                     }
                 }
-                .foregroundStyle(.secondary)
             }
             Spacer()
             if layout.isDefault {
-                Image(systemName: "star.fill")
-                    .font(.caption2)
-                    .foregroundStyle(.yellow)
+                Image(systemName: "star.fill").font(.caption2).foregroundStyle(ChiffresTheme.warning)
             }
         }
         .tag(LayoutSelection.document(layout.id))
         .contextMenu {
-            Button("Set as Default") { setAsDefault(layout) }
+            Button("Set as Default") { setDocumentLayoutAsDefault(layout) }
             Button("Duplicate") {
                 selection = .document(layout.id)
-                duplicateSelected()
+                duplicateActiveLayout()
             }
             Divider()
-            Button("Delete", role: .destructive) { deleteLayout(layout) }
+            Button("Delete", role: .destructive) { deleteDocumentLayout(layout) }
         }
     }
 
@@ -220,19 +264,12 @@ struct LayoutEditorView: View {
     private func voucherLayoutRow(_ vLayout: VoucherLayout) -> some View {
         HStack {
             VStack(alignment: .leading, spacing: 2) {
-                Text(vLayout.name)
-                    .font(.body)
-                Text(vLayout.config.pageFormat.shortName)
-                    .font(.caption2)
-                    .padding(.horizontal, 4)
-                    .background(.secondary.opacity(0.15), in: Capsule())
-                    .foregroundStyle(.secondary)
+                Text(vLayout.name).font(.body).lineLimit(1)
+                badgePill(vLayout.config.pageFormat.shortName)
             }
             Spacer()
             if vLayout.isDefault {
-                Image(systemName: "star.fill")
-                    .font(.caption2)
-                    .foregroundStyle(.yellow)
+                Image(systemName: "star.fill").font(.caption2).foregroundStyle(ChiffresTheme.warning)
             }
         }
         .tag(LayoutSelection.voucher(vLayout.id))
@@ -243,354 +280,552 @@ struct LayoutEditorView: View {
                 try? appState.store?.saveVoucherLayout(copy)
                 appState.reloadAll()
             }
-            Button("Delete", role: .destructive) {
-                try? appState.store?.deleteVoucherLayout(id: vLayout.id)
-                appState.reloadAll()
-                if selection == .voucher(vLayout.id) {
-                    selection = appState.voucherLayouts.first.map { .voucher($0.id) }
-                        ?? appState.layouts.first.map { .document($0.id) }
-                }
+            Button("Duplicate") {
+                selection = .voucher(vLayout.id)
+                duplicateActiveLayout()
             }
+            Divider()
+            Button("Delete", role: .destructive) { deleteVoucherLayout(vLayout) }
         }
     }
 
-    // MARK: - Inspector Sections
-
-    private var pageAndTypographyInspector: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            if let _ = draftLayout {
-                GroupBox("General") {
-                    VStack(alignment: .leading, spacing: 10) {
-                        TextField("Layout Name", text: Binding(
-                            get: { draftLayout?.name ?? "" },
-                            set: { draftLayout?.name = $0 }
-                        ))
-                        Picker("Document Kind", selection: Binding(
-                            get: { draftLayout?.documentKind ?? .invoice },
-                            set: { draftLayout?.documentKind = $0 }
-                        )) {
-                            ForEach(DocumentKind.allCases) { k in Text(k.displayName).tag(k) }
-                        }
-                        Toggle("Set as default for this document type", isOn: Binding(
-                            get: { draftLayout?.isDefault ?? false },
-                            set: { draftLayout?.isDefault = $0 }
-                        ))
-                    }
-                    .padding(6)
-                }
-            }
-
-            GroupBox("Margins (mm)") {
-                Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 8) {
-                    GridRow {
-                        Text("Top"); Slider(value: $draftConfig.marginTopMm, in: 10...45, step: 1); Text("\(Int(draftConfig.marginTopMm)) mm").monospacedDigit().frame(width: 44)
-                    }
-                    GridRow {
-                        Text("Bottom"); Slider(value: $draftConfig.marginBottomMm, in: 10...45, step: 1); Text("\(Int(draftConfig.marginBottomMm)) mm").monospacedDigit().frame(width: 44)
-                    }
-                    GridRow {
-                        Text("Left"); Slider(value: $draftConfig.marginLeftMm, in: 10...35, step: 1); Text("\(Int(draftConfig.marginLeftMm)) mm").monospacedDigit().frame(width: 44)
-                    }
-                    GridRow {
-                        Text("Right"); Slider(value: $draftConfig.marginRightMm, in: 10...35, step: 1); Text("\(Int(draftConfig.marginRightMm)) mm").monospacedDigit().frame(width: 44)
-                    }
-                }
-                .padding(6)
-            }
-
-            GroupBox("Typography") {
-                VStack(alignment: .leading, spacing: 10) {
-                    Picker("Font Family", selection: $draftConfig.fontFamily) {
-                        Text("Helvetica Neue").tag("Helvetica Neue")
-                        Text("Avenir Next").tag("Avenir Next")
-                        Text("SF Pro").tag("SF Pro")
-                        Text("Georgia").tag("Georgia")
-                        Text("Futura").tag("Futura")
-                    }
-                    HStack {
-                        Text("Body Size")
-                        Slider(value: $draftConfig.baseFontSizePt, in: 7.5...12.5, step: 0.5)
-                        Text(String(format: "%.1f pt", draftConfig.baseFontSizePt)).monospacedDigit().frame(width: 48)
-                    }
-                    HStack {
-                        Text("Notes Size")
-                        Slider(value: $draftConfig.notesFontSizePt, in: 7.0...11.5, step: 0.2)
-                        Text(String(format: "%.1f pt", draftConfig.notesFontSizePt)).monospacedDigit().frame(width: 48)
-                    }
-                    HStack {
-                        Text("Text Hex")
-                        TextField("#111111", text: $draftConfig.textColorHex).textFieldStyle(.roundedBorder)
-                        Text("Rules Hex")
-                        TextField("#222222", text: $draftConfig.ruleColorHex).textFieldStyle(.roundedBorder)
-                    }
-                }
-                .padding(6)
-            }
-        }
+    private func badgePill(_ text: String) -> some View {
+        Text(text)
+            .font(.caption2)
+            .foregroundStyle(ChiffresTheme.inkSecondary)
+            .padding(.horizontal, 5)
+            .padding(.vertical, 1)
+            .background(ChiffresTheme.surfaceSubtle, in: Capsule())
     }
 
-    private var headerAndLogoInspector: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            GroupBox("Brand Logo") {
-                VStack(alignment: .leading, spacing: 10) {
-                    Toggle("Show Logo", isOn: $draftConfig.showLogo)
-                    HStack {
-                        Text("Logo Size")
-                        Slider(value: $draftConfig.logoSizeMm, in: 8...32, step: 0.5)
-                        Text(String(format: "%.1f mm", draftConfig.logoSizeMm)).monospacedDigit().frame(width: 52)
-                    }
-                    HStack {
-                        Text("Asset: \(draftConfig.logoAssetRelPath ?? "Monogram fallback")")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                        Spacer()
-                        Button("Choose Logo (PDF/PNG)...") { uploadAsset(isLogo: true) }
-                    }
-                }
-                .padding(6)
-            }
+    // MARK: - Layers Drawer & Insert Block Menu
 
-            GroupBox("Address & Header Positioning (mm)") {
-                Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 8) {
-                    GridRow {
-                        Text("Date X"); Slider(value: $draftConfig.dateBlockXMm, in: 90...150, step: 1); Text("\(Int(draftConfig.dateBlockXMm)) mm").monospacedDigit().frame(width: 46)
-                    }
-                    GridRow {
-                        Text("Recipient X"); Slider(value: $draftConfig.recipientXMm, in: 90...150, step: 1); Text("\(Int(draftConfig.recipientXMm)) mm").monospacedDigit().frame(width: 46)
-                    }
-                    GridRow {
-                        Text("Recipient Y"); Slider(value: $draftConfig.recipientYMm, in: 35...85, step: 1); Text("\(Int(draftConfig.recipientYMm)) mm").monospacedDigit().frame(width: 46)
-                    }
-                    GridRow {
-                        Text("Doc Title Y"); Slider(value: $draftConfig.documentHeaderYMm, in: 70...130, step: 1); Text("\(Int(draftConfig.documentHeaderYMm)) mm").monospacedDigit().frame(width: 46)
-                    }
-                }
-                .padding(6)
-            }
-        }
-    }
-
-    private var tableColumnsInspector: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            GroupBox("Visible Columns") {
-                VStack(alignment: .leading, spacing: 10) {
-                    Toggle("Show Quantity Column (Quantité / 05:00 h)", isOn: $draftConfig.showQuantityColumn)
-                    Toggle("Show Unit Price Column (Prix unitaire)", isOn: $draftConfig.showUnitPriceColumn)
-                    Divider()
-                    if draftConfig.showQuantityColumn {
-                        HStack {
-                            Text("Qty Width"); Slider(value: $draftConfig.quantityColumnWidthMm, in: 14...36, step: 1)
-                            Text("\(Int(draftConfig.quantityColumnWidthMm)) mm").monospacedDigit().frame(width: 46)
-                        }
-                    }
-                    if draftConfig.showUnitPriceColumn {
-                        HStack {
-                            Text("Unit Width"); Slider(value: $draftConfig.unitPriceColumnWidthMm, in: 16...36, step: 1)
-                            Text("\(Int(draftConfig.unitPriceColumnWidthMm)) mm").monospacedDigit().frame(width: 46)
-                        }
-                    }
-                    HStack {
-                        Text("Price Width"); Slider(value: $draftConfig.priceColumnWidthMm, in: 18...38, step: 1)
-                        Text("\(Int(draftConfig.priceColumnWidthMm)) mm").monospacedDigit().frame(width: 46)
-                    }
-                }
-                .padding(6)
-            }
-
-            GroupBox("Service Column Header Labels") {
-                VStack(alignment: .leading, spacing: 8) {
-                    LabeledContent("Français") { TextField("", text: $draftConfig.serviceColumnTitleFR).textFieldStyle(.roundedBorder) }
-                    LabeledContent("English") { TextField("", text: $draftConfig.serviceColumnTitleEN).textFieldStyle(.roundedBorder) }
-                    LabeledContent("Deutsch") { TextField("", text: $draftConfig.serviceColumnTitleDE).textFieldStyle(.roundedBorder) }
-                }
-                .padding(6)
-            }
-        }
-    }
-
-    private var footerAndQRInspector: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            GroupBox("Footer Style") {
-                VStack(alignment: .leading, spacing: 10) {
-                    Picker("Footer Block", selection: $draftConfig.footerMode) {
-                        ForEach(LayoutFooterMode.allCases) { mode in
-                            Text(mode.displayName).tag(mode)
-                        }
-                    }
-                    Toggle("Show VAT-exempt notice when VAT is off", isOn: $draftConfig.showVatExemptionNotice)
-                }
-                .padding(6)
-            }
-
-            if draftConfig.footerMode == .estimateSignature {
-                GroupBox("Estimate Signature Block") {
-                    VStack(alignment: .leading, spacing: 10) {
-                        HStack {
-                            Text("Signature Width")
-                            Slider(value: $draftConfig.signatureWidthMm, in: 25...75, step: 1)
-                            Text("\(Int(draftConfig.signatureWidthMm)) mm").monospacedDigit().frame(width: 46)
-                        }
-                        HStack {
-                            Text("Asset: \(draftConfig.signatureAssetRelPath ?? "None")")
+    private var layersList: some View {
+        VStack(spacing: 0) {
+            if editorState.canvas.blocks.isEmpty {
+                ContentUnavailableView("No Layers", systemImage: "square.3.layers.3d")
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                List {
+                    // Display top-most layer first (reverse z-order, like Figma/Keynote)
+                    ForEach(Array(editorState.canvas.blocks.reversed()), id: \.id) { block in
+                        let isSelected = editorState.selectedBlockIds.contains(block.id)
+                        HStack(spacing: 8) {
+                            Image(systemName: block.kind.systemImage)
                                 .font(.caption)
-                                .foregroundStyle(.secondary)
+                                .foregroundStyle(isSelected ? ChiffresTheme.vermilion : ChiffresTheme.inkSecondary)
+                                .frame(width: 14)
+
+                            Text(block.name)
+                                .font(.callout)
+                                .foregroundStyle(block.isVisible ? ChiffresTheme.inkPrimary : ChiffresTheme.inkTertiary)
+                                .lineLimit(1)
+
                             Spacer()
-                            Button("Choose Signature (PDF/PNG)...") { uploadAsset(isLogo: false) }
+
+                            Button {
+                                guard let i = editorState.canvas.blocks.firstIndex(where: { $0.id == block.id }) else { return }
+                                editorState.recordUndoSnapshot()
+                                editorState.canvas.blocks[i].isLocked.toggle()
+                            } label: {
+                                Image(systemName: block.isLocked ? "lock.fill" : "lock.open")
+                                    .font(.caption2)
+                                    .foregroundStyle(block.isLocked ? ChiffresTheme.inkPrimary : ChiffresTheme.inkTertiary.opacity(0.5))
+                            }
+                            .buttonStyle(.plain)
+
+                            Button {
+                                guard let i = editorState.canvas.blocks.firstIndex(where: { $0.id == block.id }) else { return }
+                                editorState.recordUndoSnapshot()
+                                editorState.canvas.blocks[i].isVisible.toggle()
+                            } label: {
+                                Image(systemName: block.isVisible ? "eye" : "eye.slash")
+                                    .font(.caption2)
+                                    .foregroundStyle(block.isVisible ? ChiffresTheme.inkSecondary : ChiffresTheme.inkTertiary.opacity(0.5))
+                            }
+                            .buttonStyle(.plain)
                         }
-                        Text("Approval Notice (FR) — use {number} for estimate number:")
+                        .padding(.vertical, 3)
+                        .padding(.horizontal, 6)
+                        .background(isSelected ? ChiffresTheme.listSelection : .clear, in: RoundedRectangle(cornerRadius: 6))
+                        .contentShape(Rectangle())
+                        .onTapGesture {
+                            editorState.select(block.id, additive: NSEvent.modifierFlags.contains(.shift))
+                        }
+                        .contextMenu {
+                            Button("Bring Forward") { editorState.bringForward(block.id) }
+                            Button("Send Backward") { editorState.sendBackward(block.id) }
+                            Button("Duplicate") {
+                                editorState.select(block.id)
+                                editorState.duplicateSelection()
+                            }
+                            Divider()
+                            Button("Delete", role: .destructive) {
+                                editorState.select(block.id)
+                                editorState.deleteOrHideSelection()
+                            }
+                        }
+                    }
+                }
+                .listStyle(.inset)
+            }
+        }
+    }
+
+    private var activeLayoutId: String {
+        if let doc = draftDocLayout { return "doc-\(doc.id)" }
+        if let v = draftVoucherLayout { return "voucher-\(v.id)" }
+        return "none"
+    }
+
+    private func addBlockMenu(mode: StudioTargetMode) -> some View {
+        Menu {
+            Section("Rich Text Blocks (with Tags)") {
+                Button { editorState.addRichTextTemplate(.empty) } label: { Label("Empty Text Block", systemImage: "textformat") }
+                if mode.isVoucher {
+                    Button { editorState.addRichTextTemplate(.voucherHero) } label: { Label("Voucher Hero (Eyebrow + Value)", systemImage: "giftcard") }
+                    Button { editorState.addRichTextTemplate(.voucherRecipient) } label: { Label("Recipient & Buyer", systemImage: "person.2") }
+                    Button { editorState.addRichTextTemplate(.voucherCode) } label: { Label("Code & Validity", systemImage: "barcode") }
+                    Button { editorState.addRichTextTemplate(.sender) } label: { Label("Studio Address", systemImage: "building.2") }
+                } else {
+                    Button { editorState.addRichTextTemplate(.sender) } label: { Label("Sender Address", systemImage: "building.2") }
+                    Button { editorState.addRichTextTemplate(.recipient) } label: { Label("Recipient Address", systemImage: "person.text.rectangle") }
+                    Button { editorState.addRichTextTemplate(.dateLocation) } label: { Label("Date & Location", systemImage: "calendar") }
+                    Button { editorState.addRichTextTemplate(.documentTitle) } label: { Label("Document Title & Project", systemImage: "doc.plaintext") }
+                    Button { editorState.addRichTextTemplate(.pageCounter) } label: { Label("Page Counter (Page {page}/{pages})", systemImage: "number") }
+                }
+            }
+            Divider()
+            Section("Graphic & Specialized Blocks") {
+                Button { editorState.addBlock(kind: .logo) } label: { Label("Brand Logo", systemImage: "photo.badge.checkmark") }
+                Button { editorState.addBlock(kind: .customImage) } label: { Label("Image", systemImage: "photo") }
+                Button { editorState.addBlock(kind: .dividerLine) } label: { Label("Divider Line", systemImage: "minus") }
+                Button { editorState.addBlock(kind: .shapeRect) } label: { Label("Shape / Band", systemImage: "rectangle") }
+                if !mode.isVoucher {
+                    Divider()
+                    Button { editorState.addBlock(kind: .lineItemsTable) } label: { Label("Line Items Table", systemImage: "tablecells") }
+                    Button { editorState.addBlock(kind: .paymentFooter) } label: { Label("Totals & Payment / QR", systemImage: "qrcode") }
+                }
+            }
+        } label: {
+            Label("Add", systemImage: "plus")
+                .font(.caption)
+        }
+        .menuStyle(.borderlessButton)
+        .fixedSize()
+        .help("Add Block to Canvas")
+    }
+
+    // MARK: - Unified 44pt Studio Header Bar (Center + Inspector)
+
+    private func studioHeaderBar(mode: StudioTargetMode) -> some View {
+        HStack(spacing: 10) {
+            // Active Layout Name + Mode Switch
+            HStack(spacing: 8) {
+                Text(draftName.isEmpty ? "Untitled Layout" : draftName)
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(ChiffresTheme.inkPrimary)
+                    .lineLimit(1)
+
+                Picker("Mode", selection: $centerMode) {
+                    ForEach(CenterViewMode.allCases) { m in
+                        Text(m.rawValue).tag(m)
+                    }
+                }
+                .labelsHidden()
+                .pickerStyle(.segmented)
+                .fixedSize()
+            }
+
+            Spacer(minLength: 8)
+
+            // Preview Sample & Language Switchers
+            if mode.isVoucher {
+                Picker("Sample", selection: $previewVoucherType) {
+                    Text("Service").tag(VoucherType.service)
+                    Text("Amount").tag(VoucherType.amount)
+                }
+                .labelsHidden()
+                .pickerStyle(.segmented)
+                .fixedSize()
+            }
+
+            Picker("Language", selection: $previewLanguage) {
+                ForEach(DocumentLanguage.allCases) { lang in
+                    Text(lang.rawValue.uppercased()).tag(lang)
+                }
+            }
+            .labelsHidden()
+            .pickerStyle(.segmented)
+            .fixedSize()
+
+            Divider().frame(height: 16)
+
+            // Auto-Save status & Duplicate
+            Button("Duplicate") { duplicateActiveLayout() }
+                .buttonStyle(.chiffresSecondaryCompact)
+                .fixedSize()
+
+            HStack(spacing: 4) {
+                Circle()
+                    .fill(isAutoSaving ? ChiffresTheme.warning : ChiffresTheme.positive)
+                    .frame(width: 5.5, height: 5.5)
+                Text(isAutoSaving ? "Saving…" : "Saved")
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(ChiffresTheme.inkSecondary)
+            }
+            .padding(.horizontal, 8)
+            .padding(.vertical, 4)
+            .background(ChiffresTheme.surfaceSubtle, in: Capsule())
+            .fixedSize()
+            .help("Changes are saved automatically (⌘S to save immediately)")
+
+            // Hidden ⌘S shortcut for instant flush
+            Button("") { saveActiveLayout(showToast: true) }
+                .keyboardShortcut("s", modifiers: .command)
+                .frame(width: 0, height: 0)
+                .opacity(0)
+                .accessibilityHidden(true)
+        }
+        .padding(.horizontal, 14)
+        .frame(height: 44)
+        .background(ChiffresTheme.surface)
+    }
+
+    // MARK: - Center Studio Pane (Canvas Tool Strip + Interactive Canvas ↔ PDF Preview)
+
+    private func centerStudioPane(mode: StudioTargetMode) -> some View {
+        VStack(spacing: 0) {
+            if centerMode == .design {
+                canvasToolStrip(mode: mode)
+                Divider()
+                InteractiveCanvasView(
+                    state: editorState,
+                    previewData: makeCanvasPreviewData(mode: mode)
+                )
+            } else {
+                PDFPreviewView(pdfData: previewPDFData)
+            }
+        }
+    }
+
+    private func canvasToolStrip(mode: StudioTargetMode) -> some View {
+        HStack(spacing: 6) {
+            addBlockMenu(mode: mode)
+
+            Divider().frame(height: 14)
+
+            HStack(spacing: 2) {
+                Button { editorState.undo() } label: { Image(systemName: "arrow.uturn.backward").font(.caption) }
+                    .buttonStyle(.chiffresGhost)
+                    .disabled(!editorState.canUndo)
+                    .keyboardShortcut("z", modifiers: .command)
+                    .help("Undo (⌘Z)")
+
+                Button { editorState.redo() } label: { Image(systemName: "arrow.uturn.forward").font(.caption) }
+                    .buttonStyle(.chiffresGhost)
+                    .disabled(!editorState.canRedo)
+                    .keyboardShortcut("z", modifiers: [.command, .shift])
+                    .help("Redo (⇧⌘Z)")
+            }
+
+            Divider().frame(height: 14)
+
+            // Object Actions (Copy / Paste / Duplicate / Lock / Delete — consolidated in top bar)
+            HStack(spacing: 2) {
+                Button {
+                    editorState.copySelection(sourceLayoutId: activeLayoutId)
+                    appState.showToast("Copied \(editorState.selectedBlockIds.count) block(s)")
+                } label: {
+                    Image(systemName: "doc.on.doc").font(.caption)
+                }
+                .buttonStyle(.chiffresGhost)
+                .disabled(editorState.selectedBlockIds.isEmpty)
+                .keyboardShortcut("c", modifiers: .command)
+                .help("Copy Selected (⌘C)")
+
+                Button {
+                    let count = editorState.pasteFromClipboard(targetLayoutId: activeLayoutId)
+                    if count > 0 { appState.showToast("Pasted \(count) block(s)") }
+                } label: {
+                    Image(systemName: "doc.on.clipboard").font(.caption)
+                }
+                .buttonStyle(.chiffresGhost)
+                .keyboardShortcut("v", modifiers: .command)
+                .help("Paste (⌘V)")
+
+                if !editorState.selectedBlockIds.isEmpty {
+                    Button { editorState.duplicateSelection() } label: {
+                        Image(systemName: "plus.square.on.square").font(.caption)
+                    }
+                    .buttonStyle(.chiffresGhost)
+                    .keyboardShortcut("d", modifiers: .command)
+                    .help("Duplicate (⌘D)")
+
+                    if let selected = editorState.primarySelectedBlock {
+                        Button {
+                            if let i = editorState.canvas.blocks.firstIndex(where: { $0.id == selected.id }) {
+                                editorState.recordUndoSnapshot()
+                                editorState.canvas.blocks[i].isLocked.toggle()
+                            }
+                        } label: {
+                            Image(systemName: selected.isLocked ? "lock.fill" : "lock.open").font(.caption)
+                        }
+                        .buttonStyle(.chiffresGhost(active: selected.isLocked))
+                        .help(selected.isLocked ? "Unlock Block" : "Lock Block")
+                    }
+
+                    Button(role: .destructive) { editorState.deleteOrHideSelection() } label: {
+                        Image(systemName: "trash")
                             .font(.caption)
-                            .foregroundStyle(.secondary)
-                        TextEditor(text: $draftConfig.signatureApprovalTextFR)
-                            .font(.body)
-                            .frame(height: 64)
-                            .border(Color.secondary.opacity(0.25))
+                            .foregroundStyle(ChiffresTheme.critical)
                     }
-                    .padding(6)
+                    .buttonStyle(.chiffresGhost)
+                    .help("Delete Selected Block (⌫)")
                 }
+            }
+
+            Divider().frame(height: 14)
+
+            Menu {
+                Toggle("Snap Smart Guides", isOn: $editorState.snapEnabled)
+                Toggle("Millimeter Rulers", isOn: $editorState.showRulers)
+                Toggle("Page Margins", isOn: $editorState.showMargins)
+                Toggle("Snap Grid (5 mm)", isOn: $editorState.showGrid)
+                if !mode.isVoucher {
+                    Divider()
+                    Picker("Envelope Window Guide", selection: $editorState.envelopeGuide) {
+                        ForEach(EnvelopeWindowGuide.allCases) { g in
+                            Text(g.rawValue).tag(g)
+                        }
+                    }
+                }
+            } label: {
+                Label("Guides", systemImage: "ruler")
+                    .font(.caption)
+            }
+            .menuStyle(.borderlessButton)
+            .fixedSize()
+
+            Spacer(minLength: 4)
+
+            // Crisp Zoom Controls (plus Trackpad Pinch-to-Zoom & ⌘+/⌘-/⌘0)
+            HStack(spacing: 2) {
+                Button { editorState.zoomOut() } label: {
+                    Image(systemName: "minus.magnifyingglass").font(.caption)
+                }
+                .buttonStyle(.chiffresGhost)
+                .keyboardShortcut("-", modifiers: .command)
+                .help("Zoom Out (⌘-)")
+
+                Menu {
+                    Button("Fit to Window (⌘0)") { editorState.needsAutoFit = true }
+                    Divider()
+                    Button("50%") { editorState.setZoom(0.50) }
+                    Button("75%") { editorState.setZoom(0.75) }
+                    Button("100%") { editorState.setZoom(1.0) }
+                    Button("125%") { editorState.setZoom(1.25) }
+                    Button("150%") { editorState.setZoom(1.5) }
+                    Button("200%") { editorState.setZoom(2.0) }
+                } label: {
+                    Text("\(Int((editorState.zoom * 100).rounded()))%")
+                        .font(.caption.monospacedDigit())
+                        .foregroundStyle(ChiffresTheme.inkSecondary)
+                        .frame(minWidth: 38)
+                }
+                .menuStyle(.borderlessButton)
+                .fixedSize()
+
+                Button { editorState.zoomIn() } label: {
+                    Image(systemName: "plus.magnifyingglass").font(.caption)
+                }
+                .buttonStyle(.chiffresGhost)
+                .keyboardShortcut("+", modifiers: .command)
+                .help("Zoom In (⌘+)")
+
+                Button("Fit") { editorState.needsAutoFit = true }
+                    .buttonStyle(.chiffresGhost)
+                    .font(.caption)
+                    .keyboardShortcut("0", modifiers: .command)
+                    .help("Fit Page to Window (⌘0)")
             }
         }
+        .padding(.horizontal, 12)
+        .frame(height: 36)
+        .background(ChiffresTheme.canvas)
     }
 
-    private var cgvAnnexInspector: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            GroupBox("Annex Settings") {
-                VStack(alignment: .leading, spacing: 10) {
-                    Toggle("Append CGV Annex Page(s)", isOn: $draftConfig.showCGVAnnex)
-                    if draftConfig.showCGVAnnex {
-                        TextField("Annex Title", text: $draftConfig.cgvTitle)
-                            .textFieldStyle(.roundedBorder)
-                        Picker("Columns", selection: $draftConfig.cgvColumns) {
-                            Text("1 Column").tag(1)
-                            Text("2 Columns").tag(2)
-                        }
-                        .pickerStyle(.segmented)
-                        HStack {
-                            Text("CGV Font Size")
-                            Slider(value: $draftConfig.cgvFontSizePt, in: 6.0...9.0, step: 0.1)
-                            Text(String(format: "%.1f pt", draftConfig.cgvFontSizePt)).monospacedDigit().frame(width: 48)
-                        }
-                    }
-                }
-                .padding(6)
-            }
-
-            if draftConfig.showCGVAnnex {
-                GroupBox {
-                    VStack(alignment: .leading, spacing: 10) {
-                        HStack {
-                            Text("Articles (\(draftConfig.cgvArticles.count))")
-                                .font(.subheadline.weight(.semibold))
-                            Spacer()
-                            Button("+ Add Article") {
-                                draftConfig.cgvArticles.append(CGVArticle(heading: "ART. \(draftConfig.cgvArticles.count + 1). NOUVEAU", body: ""))
-                            }
-                        }
-                        ForEach($draftConfig.cgvArticles) { $article in
-                            VStack(alignment: .leading, spacing: 4) {
-                                HStack {
-                                    TextField("Heading", text: $article.heading)
-                                        .font(.caption.weight(.bold))
-                                        .textFieldStyle(.roundedBorder)
-                                    Button(role: .destructive) {
-                                        draftConfig.cgvArticles.removeAll { $0.id == article.id }
-                                    } label: {
-                                        Image(systemName: "trash")
-                                    }
-                                    .buttonStyle(.borderless)
-                                }
-                                TextEditor(text: $article.body)
-                                    .font(.caption)
-                                    .frame(height: 62)
-                                    .border(Color.secondary.opacity(0.2))
-                            }
-                            .padding(.bottom, 6)
-                        }
-                    }
-                    .padding(4)
-                }
-            }
-        }
-    }
-
-    // MARK: - Actions
+    // MARK: - Data Loading, Sync & Saving
 
     private func loadSelectedLayout() {
-        guard case .document(let id) = selection, let layout = appState.layouts.first(where: { $0.id == id }) else {
-            draftLayout = nil
-            previewPDFData = nil
-            return
+        isLoadingLayout = true
+        defer { isLoadingLayout = false }
+
+        draftDocLayout = nil
+        draftVoucherLayout = nil
+        previewPDFData = nil
+
+        switch selection {
+        case .document(let id):
+            guard let layout = appState.layouts.first(where: { $0.id == id }) else { return }
+            draftDocLayout = layout
+            draftDocConfig = layout.config
+            draftName = layout.name
+            draftIsDefault = layout.isDefault
+            let upgraded = layout.config
+                .resolvedCanvas(kind: layout.documentKind)
+                .upgradingLegacyTextBlocks(documentKind: layout.documentKind)
+            editorState.load(upgraded)
+
+        case .voucher(let id):
+            guard let vLayout = appState.voucherLayouts.first(where: { $0.id == id }) else { return }
+            draftVoucherLayout = vLayout
+            draftVoucherConfig = vLayout.config
+            draftName = vLayout.name
+            draftIsDefault = vLayout.isDefault
+            let upgraded = vLayout.config
+                .resolvedCanvas()
+                .upgradingLegacyTextBlocks(documentKind: nil)
+            editorState.load(upgraded)
+
+        case .none:
+            break
         }
-        draftLayout = layout
-        draftConfig = layout.config
-        refreshLivePreview()
+
+        if centerMode == .pdf {
+            refreshRealPDFPreview()
+        }
     }
 
-    private func refreshLivePreview() {
-        guard let layout = draftLayout else { return }
-        let sampleClient = Client(
-            organization: "Atelier Helvetia Sàrl",
-            address: "Rue du Lac 14",
-            zip: "1000",
-            city: "Lausanne",
-            countryCode: "CH"
-        )
-        let sampleProject = Project(clientId: sampleClient.id, name: "atelier-helvetia.ch")
-        let sampleDoc = Document(
-            kind: layout.documentKind,
-            number: layout.documentKind == .estimate ? "00081" : "00348",
-            title: layout.documentKind == .estimate ? "Refonte du site web" : "Maintenance & Hébergement 2026",
-            issueDate: Date(),
-            paymentDays: 30,
-            currencyCode: "CHF",
-            language: previewLanguage
-        )
-        let sampleItems: [DocumentItem] = layout.config.showQuantityColumn ? [
-            DocumentItem(documentId: sampleDoc.id, sortOrder: 0, kind: .cost, title: "Développement web", notes: "• 29.05.26 - Corrections & optimisations\n• 16.08.26 - Intégration logos et design", quantity: 5, unit: "h", durationSeconds: 18000, unitPrice: 120),
-            DocumentItem(documentId: sampleDoc.id, sortOrder: 1, kind: .cost, title: "Workshop de conception", notes: "• 3h de séance matin", quantity: 1, unit: "", unitPrice: 385),
-            DocumentItem(documentId: sampleDoc.id, sortOrder: 2, kind: .subtotal, title: "Sous-total")
-        ] : [
-            DocumentItem(documentId: sampleDoc.id, sortOrder: 0, kind: .cost, title: "Phase 1 : Architecture & Backend", notes: "Installation, configuration et migration des données.\nMise en place de l’API multilingue (FR, DE, IT).", quantity: 20, unit: "h", unitPrice: 120),
-            DocumentItem(documentId: sampleDoc.id, sortOrder: 1, kind: .cost, title: "Phase 2 : Intégration UI/UX", notes: "Page <b>Accueil</b> : Intégration design et animations.\nPage <b>Agenda</b> : Filtres dynamiques.", quantity: 30, unit: "h", unitPrice: 120),
-            DocumentItem(documentId: sampleDoc.id, sortOrder: 2, kind: .subtotal, title: "Sous-total"),
-            DocumentItem(documentId: sampleDoc.id, sortOrder: 3, kind: .dynamicCost, title: "Rabais de soutien culturel (-20%)", percentage: 20, percentageMode: .subtract)
-        ]
-
-        let logoData = appState.package?.readAsset(relativePath: draftConfig.logoAssetRelPath ?? appState.profile.logoAssetRelPath)
-        let sigData = appState.package?.readAsset(relativePath: draftConfig.signatureAssetRelPath ?? appState.profile.signatureAssetRelPath)
-
-        let ctx = DocumentRenderContext(
-            document: sampleDoc,
-            items: sampleItems,
-            profile: appState.profile,
-            client: sampleClient,
-            project: sampleProject,
-            paymentMethod: appState.paymentMethods.first(where: { $0.isDefault }) ?? appState.paymentMethods.first,
-            layout: draftConfig,
-            logoData: logoData,
-            signatureData: sigData
-        )
-        previewPDFData = DocumentPDFRenderer.renderPDFData(context: ctx)
+    private func scheduleAutoSave() {
+        guard !isLoadingLayout, activeMode != nil else { return }
+        isAutoSaving = true
+        autoSaveTask?.cancel()
+        autoSaveTask = Task {
+            try? await Task.sleep(for: .milliseconds(350))
+            guard !Task.isCancelled else { return }
+            await MainActor.run {
+                saveActiveLayout(showToast: false)
+                isAutoSaving = false
+            }
+        }
     }
 
-    private func saveCurrentLayout() {
-        guard var layout = draftLayout, let store = appState.store else { return }
-        layout.config = draftConfig
+    private func flushAutoSave() {
+        autoSaveTask?.cancel()
+        autoSaveTask = nil
+        if isAutoSaving || editorState.hasUnsavedChanges {
+            saveActiveLayout(showToast: false)
+            isAutoSaving = false
+        }
+    }
+
+    private func syncedDocumentConfig() -> LayoutConfig {
+        var cfg = draftDocConfig
+        let c = editorState.canvas
+        cfg.canvas = c
+        cfg.pageWidthPt = c.pageWidthPt
+        cfg.pageHeightPt = c.pageHeightPt
+        cfg.marginTopMm = c.marginTopMm
+        cfg.marginBottomMm = c.marginBottomMm
+        cfg.marginLeftMm = c.marginLeftMm
+        cfg.marginRightMm = c.marginRightMm
+        cfg.fontFamily = c.defaultFontFamily
+        cfg.baseFontSizePt = c.defaultFontSizePt
+        cfg.textColorHex = c.defaultTextColorHex
+        cfg.mutedColorHex = c.defaultMutedColorHex
+        cfg.ruleColorHex = c.defaultRuleColorHex
+        if let tbl = c.blocks.first(where: { $0.kind == .lineItemsTable })?.tableConfig {
+            cfg.showQuantityColumn = tbl.showQuantityColumn
+            cfg.showUnitPriceColumn = tbl.showUnitPriceColumn
+            cfg.quantityColumnWidthMm = tbl.quantityColumnWidthMm
+            cfg.unitPriceColumnWidthMm = tbl.unitPriceColumnWidthMm
+            cfg.priceColumnWidthMm = tbl.priceColumnWidthMm
+            cfg.serviceColumnTitleFR = tbl.serviceColumnTitleFR
+            cfg.serviceColumnTitleEN = tbl.serviceColumnTitleEN
+            cfg.serviceColumnTitleDE = tbl.serviceColumnTitleDE
+        }
+        if let pay = c.blocks.first(where: { $0.kind == .paymentFooter })?.paymentConfig {
+            cfg.footerMode = pay.footerMode
+            cfg.showVatExemptionNotice = pay.showVatExemptionNotice
+            cfg.signatureAssetRelPath = pay.signatureAssetRelPath
+            cfg.signatureWidthMm = pay.signatureWidthMm
+            cfg.signatureApprovalTextFR = pay.signatureApprovalTextFR
+        }
+        return cfg
+    }
+
+    private func syncedVoucherConfig() -> VoucherLayoutConfig {
+        var cfg = draftVoucherConfig
+        let c = editorState.canvas
+        cfg.canvas = c
+        cfg.fontFamily = c.defaultFontFamily
+        cfg.bodyFontSizePt = c.defaultFontSizePt
+        cfg.textColorHex = c.defaultTextColorHex
+        cfg.mutedColorHex = c.defaultMutedColorHex
+        cfg.accentColorHex = c.defaultAccentColorHex
+        if let cardBg = c.cardBackgroundColorHex { cfg.backgroundColorHex = cardBg }
+        if let bStyle = c.decorativeBorderStyle { cfg.borderStyle = bStyle }
+        cfg.backgroundImageRelPath = c.backgroundImageRelPath
+        cfg.backgroundImageOpacity = c.backgroundImageOpacity
+        return cfg
+    }
+
+    private func saveActiveLayout(showToast: Bool = false) {
+        guard let store = appState.store else { return }
         do {
-            try store.saveLayout(layout)
-            appState.reloadAll()
-            appState.showToast("Saved layout '\(layout.name)'")
+            if var doc = draftDocLayout {
+                doc.name = draftName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? doc.name : draftName
+                doc.isDefault = draftIsDefault
+                doc.config = syncedDocumentConfig()
+                try store.saveLayout(doc)
+                draftDocLayout = doc
+                editorState.hasUnsavedChanges = false
+                appState.reloadAll()
+                if showToast { appState.showToast("Saved layout '\(doc.name)'") }
+            } else if var vLayout = draftVoucherLayout {
+                vLayout.name = draftName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? vLayout.name : draftName
+                vLayout.isDefault = draftIsDefault
+                vLayout.config = syncedVoucherConfig()
+                try store.saveVoucherLayout(vLayout)
+                draftVoucherLayout = vLayout
+                editorState.hasUnsavedChanges = false
+                appState.reloadAll()
+                if showToast { appState.showToast("Saved voucher layout '\(vLayout.name)'") }
+            }
         } catch {
             appState.errorAlertMessage = error.localizedDescription
         }
     }
 
-    private func createLayout(kind: DocumentKind) {
+    private func duplicateActiveLayout() {
         guard let store = appState.store else { return }
+        do {
+            if var doc = draftDocLayout {
+                doc.config = syncedDocumentConfig()
+                let copy = try store.duplicateLayout(doc, newName: "\(draftName) Copy")
+                appState.reloadAll()
+                selection = .document(copy.id)
+                appState.showToast("Duplicated layout")
+            } else if var vLayout = draftVoucherLayout {
+                vLayout.config = syncedVoucherConfig()
+                let copy = try store.duplicateVoucherLayout(vLayout, newName: "\(draftName) Copy")
+                appState.reloadAll()
+                selection = .voucher(copy.id)
+                appState.showToast("Duplicated voucher layout")
+            }
+        } catch {
+            appState.errorAlertMessage = error.localizedDescription
+        }
+    }
+
+    private func createDocumentLayout(kind: DocumentKind) {
+        guard let store = appState.store else { return }
+        let preset = LayoutCanvasPresets.documentPresets(for: kind).first!
         let cfg = LayoutConfig(
-            showQuantityColumn: false,
-            showUnitPriceColumn: false,
             footerMode: kind == .estimate ? .estimateSignature : .swissQRAndBank,
-            showCGVAnnex: true
+            showCGVAnnex: true,
+            canvas: preset.canvas
         )
         let newLayout = LayoutTemplate(name: "New \(kind.displayName) Layout", documentKind: kind, config: cfg)
         do {
@@ -604,7 +839,8 @@ struct LayoutEditorView: View {
 
     private func createVoucherLayout() {
         guard let store = appState.store else { return }
-        let newVL = VoucherLayout(name: "New Voucher Layout", config: VoucherLayoutConfig())
+        let preset = LayoutCanvasPresets.voucherPresets().first!
+        let newVL = VoucherLayout(name: "New Voucher Layout", config: VoucherLayoutConfig(canvas: preset.canvas))
         do {
             try store.saveVoucherLayout(newVL)
             appState.reloadAll()
@@ -614,59 +850,147 @@ struct LayoutEditorView: View {
         }
     }
 
-    private func duplicateSelected() {
-        guard let layout = draftLayout, let store = appState.store else { return }
-        do {
-            let copy = try store.duplicateLayout(layout, newName: "\(layout.name) Copy")
-            appState.reloadAll()
-            selection = .document(copy.id)
-            appState.showToast("Duplicated layout")
-        } catch {
-            appState.errorAlertMessage = error.localizedDescription
-        }
-    }
-
-    private func setAsDefault(_ layout: LayoutTemplate) {
+    private func setDocumentLayoutAsDefault(_ layout: LayoutTemplate) {
         guard let store = appState.store else { return }
         var copy = layout
         copy.isDefault = true
-        do {
-            try store.saveLayout(copy)
-            appState.reloadAll()
-        } catch {
-            appState.errorAlertMessage = error.localizedDescription
-        }
+        try? store.saveLayout(copy)
+        appState.reloadAll()
     }
 
-    private func deleteLayout(_ layout: LayoutTemplate) {
+    private func deleteDocumentLayout(_ layout: LayoutTemplate) {
         guard let store = appState.store else { return }
-        do {
-            try store.deleteLayout(id: layout.id)
-            appState.reloadAll()
-            if selection == .document(layout.id) {
-                selection = appState.layouts.first.map { .document($0.id) }
-            }
-        } catch {
-            appState.errorAlertMessage = error.localizedDescription
+        try? store.deleteLayout(id: layout.id)
+        appState.reloadAll()
+        if selection == .document(layout.id) {
+            selection = appState.layouts.first.map { .document($0.id) }
+                ?? appState.voucherLayouts.first.map { .voucher($0.id) }
         }
     }
 
-    private func uploadAsset(isLogo: Bool) {
+    private func deleteVoucherLayout(_ vLayout: VoucherLayout) {
+        guard let store = appState.store else { return }
+        try? store.deleteVoucherLayout(id: vLayout.id)
+        appState.reloadAll()
+        if selection == .voucher(vLayout.id) {
+            selection = appState.voucherLayouts.first.map { .voucher($0.id) }
+                ?? appState.layouts.first.map { .document($0.id) }
+        }
+    }
+
+    // MARK: - Live Preview Helpers
+
+    private func makeCanvasPreviewData(mode: StudioTargetMode) -> CanvasPreviewData {
+        let pkg = appState.package
+        return CanvasPreviewData(
+            mode: mode,
+            language: previewLanguage,
+            profile: appState.profile,
+            voucherSampleType: previewVoucherType,
+            assetLoader: { rel in pkg?.readAsset(relativePath: rel) },
+            fallbackLogoData: pkg?.readAsset(relativePath: appState.profile.logoAssetRelPath),
+            fallbackSignatureData: pkg?.readAsset(relativePath: appState.profile.signatureAssetRelPath)
+        )
+    }
+
+    private func refreshRealPDFPreview() {
+        let pkg = appState.package
+        if let doc = draftDocLayout {
+            let cfg = syncedDocumentConfig()
+            let sampleClient = Client(organization: "Atelier Helvetia Sàrl", address: "Rue du Lac 14", zip: "1000", city: "Lausanne", countryCode: "CH")
+            let sampleProject = Project(clientId: sampleClient.id, name: "atelier-helvetia.ch")
+            let sampleDoc = Document(
+                kind: doc.documentKind,
+                number: doc.documentKind == .estimate ? "00081" : "00348",
+                title: doc.documentKind == .estimate ? "Refonte du site web" : "Maintenance & Hébergement 2026",
+                issueDate: Date(),
+                paymentDays: 30,
+                currencyCode: "CHF",
+                language: previewLanguage
+            )
+            let sampleItems: [DocumentItem] = cfg.showQuantityColumn ? [
+                DocumentItem(documentId: sampleDoc.id, sortOrder: 0, kind: .cost, title: "Développement web", notes: "• 29.05.26 - Corrections & optimisations\n• 16.08.26 - Intégration logos et design", quantity: 5, unit: "h", durationSeconds: 18000, unitPrice: 120),
+                DocumentItem(documentId: sampleDoc.id, sortOrder: 1, kind: .cost, title: "Workshop de conception", notes: "• 3h de séance matin", quantity: 1, unit: "", unitPrice: 385),
+                DocumentItem(documentId: sampleDoc.id, sortOrder: 2, kind: .subtotal, title: "Sous-total")
+            ] : [
+                DocumentItem(documentId: sampleDoc.id, sortOrder: 0, kind: .cost, title: "Phase 1 : Architecture & Backend", notes: "Installation, configuration et migration des données.\nMise en place de l’API multilingue (FR, DE, IT).", quantity: 20, unit: "h", unitPrice: 120),
+                DocumentItem(documentId: sampleDoc.id, sortOrder: 1, kind: .cost, title: "Phase 2 : Intégration UI/UX", notes: "Page <b>Accueil</b> : Intégration design et animations.\nPage <b>Agenda</b> : Filtres dynamiques.", quantity: 30, unit: "h", unitPrice: 120),
+                DocumentItem(documentId: sampleDoc.id, sortOrder: 2, kind: .subtotal, title: "Sous-total"),
+                DocumentItem(documentId: sampleDoc.id, sortOrder: 3, kind: .dynamicCost, title: "Rabais de soutien culturel (-20%)", percentage: 20, percentageMode: .subtract)
+            ]
+            let ctx = DocumentRenderContext(
+                document: sampleDoc,
+                items: sampleItems,
+                profile: appState.profile,
+                client: sampleClient,
+                project: sampleProject,
+                paymentMethod: appState.paymentMethods.first(where: { $0.isDefault }) ?? appState.paymentMethods.first,
+                layout: cfg,
+                logoData: pkg?.readAsset(relativePath: cfg.logoAssetRelPath ?? appState.profile.logoAssetRelPath),
+                signatureData: pkg?.readAsset(relativePath: cfg.signatureAssetRelPath ?? appState.profile.signatureAssetRelPath),
+                assetLoader: { rel in pkg?.readAsset(relativePath: rel) }
+            )
+            previewPDFData = DocumentPDFRenderer.renderPDFData(context: ctx)
+        } else if draftVoucherLayout != nil {
+            let cfg = syncedVoucherConfig()
+            let now = Date()
+            let sample = Voucher(
+                code: "BC-2026-0001",
+                source: .stripe,
+                status: .issued,
+                voucherType: previewVoucherType,
+                deliveryType: .printAtHome,
+                buyerName: "Marie Dupont",
+                buyerEmail: "marie@example.ch",
+                recipientName: "Paul",
+                serviceId: "massage-sur-mesure-60",
+                serviceName: "Massage sur-mesure (60 min)",
+                serviceOriginalPriceCHF: 120,
+                serviceVoucherPriceCHF: 96,
+                voucherValueCHF: previewVoucherType == .service ? 96 : 200,
+                shippingFeeCHF: 0,
+                amountPaidCHF: previewVoucherType == .service ? 96 : 200,
+                purchaseDate: now,
+                validUntil: Calendar.current.date(byAdding: .year, value: 1, to: now),
+                language: previewLanguage
+            )
+            previewPDFData = appState.renderVoucherPDF(for: sample, customLayout: cfg)
+        }
+    }
+
+    private func handleAssetUpload(_ purpose: CanvasInspectorPane.InspectorAssetPurpose) {
         guard let pkg = appState.package else { return }
         let panel = NSOpenPanel()
         panel.allowedContentTypes = [.pdf, .png, .jpeg]
         panel.allowsMultipleSelection = false
-        if panel.runModal() == .OK, let url = panel.url, let data = try? Data(contentsOf: url) {
-            let ext = url.pathExtension.lowercased()
-            let rel = isLogo ? "assets/logo.\(ext)" : "assets/signature.\(ext)"
-            if let savedRel = try? pkg.writeAsset(data: data, relativePath: rel) {
-                if isLogo {
-                    draftConfig.logoAssetRelPath = savedRel
-                } else {
-                    draftConfig.signatureAssetRelPath = savedRel
-                }
-                refreshLivePreview()
+        guard panel.runModal() == .OK, let url = panel.url, let data = try? Data(contentsOf: url) else { return }
+        let ext = url.pathExtension.lowercased()
+        let unique = UUID().uuidString.prefix(8)
+        let rel = "assets/layout-\(unique).\(ext)"
+        guard let savedRel = try? pkg.writeAsset(data: data, relativePath: rel) else { return }
+
+        editorState.recordUndoSnapshot()
+        switch purpose {
+        case .blockLogo(let blockId):
+            if let idx = editorState.canvas.blocks.firstIndex(where: { $0.id == blockId }) {
+                var cfg = editorState.canvas.blocks[idx].logoConfig ?? LogoBlockConfig()
+                cfg.assetRelPath = savedRel
+                editorState.canvas.blocks[idx].logoConfig = cfg
             }
+        case .blockImage(let blockId):
+            if let idx = editorState.canvas.blocks.firstIndex(where: { $0.id == blockId }) {
+                var cfg = editorState.canvas.blocks[idx].imageConfig ?? CustomImageBlockConfig()
+                cfg.assetRelPath = savedRel
+                editorState.canvas.blocks[idx].imageConfig = cfg
+            }
+        case .paymentSignature(let blockId):
+            if let idx = editorState.canvas.blocks.firstIndex(where: { $0.id == blockId }) {
+                var cfg = editorState.canvas.blocks[idx].paymentConfig ?? PaymentFooterBlockConfig()
+                cfg.signatureAssetRelPath = savedRel
+                editorState.canvas.blocks[idx].paymentConfig = cfg
+            }
+        case .pageBackground:
+            editorState.canvas.backgroundImageRelPath = savedRel
         }
     }
 }

@@ -5,6 +5,7 @@ import GRDB
 
 public enum LayoutFooterMode: String, Codable, CaseIterable, Sendable, Identifiable {
     case swissQRAndBank = "swiss_qr_bank"
+    case fullSwissQRBill = "full_swiss_qr_bill"
     case estimateSignature = "estimate_signature"
     case bankOnly = "bank_only"
     case none
@@ -14,6 +15,7 @@ public enum LayoutFooterMode: String, Codable, CaseIterable, Sendable, Identifia
     public var displayName: String {
         switch self {
         case .swissQRAndBank: return "Compact Swiss QR + Bank Details"
+        case .fullSwissQRBill: return "Full Swiss QR-Bill (105 mm SIX)"
         case .estimateSignature: return "Estimate Signature Block"
         case .bankOnly: return "Bank Details Only"
         case .none: return "None"
@@ -87,6 +89,9 @@ public struct LayoutConfig: Codable, Hashable, Sendable {
     public var cgvFontSizePt: Double
     public var cgvArticles: [CGVArticle]
 
+    // Unified Free-Form Visual Canvas (optional for backward compatibility)
+    public var canvas: LayoutCanvas?
+
     public init(
         pageWidthPt: Double = 595.28,
         pageHeightPt: Double = 841.89,
@@ -128,7 +133,8 @@ public struct LayoutConfig: Codable, Hashable, Sendable {
         cgvTitle: String = "Conditions générales de prestation de services",
         cgvColumns: Int = 2,
         cgvFontSizePt: Double = 6.9,
-        cgvArticles: [CGVArticle] = DefaultCGV.frenchArticles
+        cgvArticles: [CGVArticle] = DefaultCGV.frenchArticles,
+        canvas: LayoutCanvas? = nil
     ) {
         self.pageWidthPt = pageWidthPt
         self.pageHeightPt = pageHeightPt
@@ -171,6 +177,58 @@ public struct LayoutConfig: Codable, Hashable, Sendable {
         self.cgvColumns = cgvColumns
         self.cgvFontSizePt = cgvFontSizePt
         self.cgvArticles = cgvArticles
+        self.canvas = canvas
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let d = LayoutConfig()
+        self.pageWidthPt = try c.decodeIfPresent(Double.self, forKey: .pageWidthPt) ?? d.pageWidthPt
+        self.pageHeightPt = try c.decodeIfPresent(Double.self, forKey: .pageHeightPt) ?? d.pageHeightPt
+        self.marginTopMm = try c.decodeIfPresent(Double.self, forKey: .marginTopMm) ?? d.marginTopMm
+        self.marginBottomMm = try c.decodeIfPresent(Double.self, forKey: .marginBottomMm) ?? d.marginBottomMm
+        self.marginLeftMm = try c.decodeIfPresent(Double.self, forKey: .marginLeftMm) ?? d.marginLeftMm
+        self.marginRightMm = try c.decodeIfPresent(Double.self, forKey: .marginRightMm) ?? d.marginRightMm
+        self.fontFamily = try c.decodeIfPresent(String.self, forKey: .fontFamily) ?? d.fontFamily
+        self.baseFontSizePt = try c.decodeIfPresent(Double.self, forKey: .baseFontSizePt) ?? d.baseFontSizePt
+        self.titleFontSizePt = try c.decodeIfPresent(Double.self, forKey: .titleFontSizePt) ?? d.titleFontSizePt
+        self.notesFontSizePt = try c.decodeIfPresent(Double.self, forKey: .notesFontSizePt) ?? d.notesFontSizePt
+        self.smallFontSizePt = try c.decodeIfPresent(Double.self, forKey: .smallFontSizePt) ?? d.smallFontSizePt
+        self.textColorHex = try c.decodeIfPresent(String.self, forKey: .textColorHex) ?? d.textColorHex
+        self.mutedColorHex = try c.decodeIfPresent(String.self, forKey: .mutedColorHex) ?? d.mutedColorHex
+        self.ruleColorHex = try c.decodeIfPresent(String.self, forKey: .ruleColorHex) ?? d.ruleColorHex
+        self.showLogo = try c.decodeIfPresent(Bool.self, forKey: .showLogo) ?? d.showLogo
+        self.logoSizeMm = try c.decodeIfPresent(Double.self, forKey: .logoSizeMm) ?? d.logoSizeMm
+        self.logoAssetRelPath = try c.decodeIfPresent(String.self, forKey: .logoAssetRelPath) ?? d.logoAssetRelPath
+        self.dateBlockXMm = try c.decodeIfPresent(Double.self, forKey: .dateBlockXMm) ?? d.dateBlockXMm
+        self.recipientXMm = try c.decodeIfPresent(Double.self, forKey: .recipientXMm) ?? d.recipientXMm
+        self.recipientYMm = try c.decodeIfPresent(Double.self, forKey: .recipientYMm) ?? d.recipientYMm
+        self.documentHeaderYMm = try c.decodeIfPresent(Double.self, forKey: .documentHeaderYMm) ?? d.documentHeaderYMm
+        self.showQuantityColumn = try c.decodeIfPresent(Bool.self, forKey: .showQuantityColumn) ?? d.showQuantityColumn
+        self.showUnitPriceColumn = try c.decodeIfPresent(Bool.self, forKey: .showUnitPriceColumn) ?? d.showUnitPriceColumn
+        self.quantityColumnWidthMm = try c.decodeIfPresent(Double.self, forKey: .quantityColumnWidthMm) ?? d.quantityColumnWidthMm
+        self.unitPriceColumnWidthMm = try c.decodeIfPresent(Double.self, forKey: .unitPriceColumnWidthMm) ?? d.unitPriceColumnWidthMm
+        self.priceColumnWidthMm = try c.decodeIfPresent(Double.self, forKey: .priceColumnWidthMm) ?? d.priceColumnWidthMm
+        self.serviceColumnTitleFR = try c.decodeIfPresent(String.self, forKey: .serviceColumnTitleFR) ?? d.serviceColumnTitleFR
+        self.serviceColumnTitleEN = try c.decodeIfPresent(String.self, forKey: .serviceColumnTitleEN) ?? d.serviceColumnTitleEN
+        self.serviceColumnTitleDE = try c.decodeIfPresent(String.self, forKey: .serviceColumnTitleDE) ?? d.serviceColumnTitleDE
+        self.footerMode = try c.decodeIfPresent(LayoutFooterMode.self, forKey: .footerMode) ?? d.footerMode
+        self.showVatExemptionNotice = try c.decodeIfPresent(Bool.self, forKey: .showVatExemptionNotice) ?? d.showVatExemptionNotice
+        self.signatureAssetRelPath = try c.decodeIfPresent(String.self, forKey: .signatureAssetRelPath) ?? d.signatureAssetRelPath
+        self.signatureWidthMm = try c.decodeIfPresent(Double.self, forKey: .signatureWidthMm) ?? d.signatureWidthMm
+        self.signatureApprovalTextFR = try c.decodeIfPresent(String.self, forKey: .signatureApprovalTextFR) ?? d.signatureApprovalTextFR
+        self.signatureApprovalTextEN = try c.decodeIfPresent(String.self, forKey: .signatureApprovalTextEN) ?? d.signatureApprovalTextEN
+        self.signatureApprovalTextDE = try c.decodeIfPresent(String.self, forKey: .signatureApprovalTextDE) ?? d.signatureApprovalTextDE
+        self.showCGVAnnex = try c.decodeIfPresent(Bool.self, forKey: .showCGVAnnex) ?? d.showCGVAnnex
+        self.cgvTitle = try c.decodeIfPresent(String.self, forKey: .cgvTitle) ?? d.cgvTitle
+        self.cgvColumns = try c.decodeIfPresent(Int.self, forKey: .cgvColumns) ?? d.cgvColumns
+        self.cgvFontSizePt = try c.decodeIfPresent(Double.self, forKey: .cgvFontSizePt) ?? d.cgvFontSizePt
+        self.cgvArticles = try c.decodeIfPresent([CGVArticle].self, forKey: .cgvArticles) ?? d.cgvArticles
+        self.canvas = try c.decodeIfPresent(LayoutCanvas.self, forKey: .canvas)
+    }
+
+    public func resolvedCanvas(kind: DocumentKind) -> LayoutCanvas {
+        canvas ?? LayoutCanvasSynthesizer.fromDocumentLayout(self, kind: kind)
     }
 
     public func serviceColumnTitle(for language: DocumentLanguage) -> String {

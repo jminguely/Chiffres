@@ -14,19 +14,22 @@ public struct VoucherRenderContext: Sendable {
     public let layout: VoucherLayoutConfig
     public let logoData: Data?
     public let backgroundImageData: Data?
+    public let assetLoader: (@Sendable (String) -> Data?)?
 
     public init(
         voucher: Voucher,
         profile: BusinessProfile,
         layout: VoucherLayoutConfig,
         logoData: Data? = nil,
-        backgroundImageData: Data? = nil
+        backgroundImageData: Data? = nil,
+        assetLoader: (@Sendable (String) -> Data?)? = nil
     ) {
         self.voucher = voucher
         self.profile = profile
         self.layout = layout
         self.logoData = logoData
         self.backgroundImageData = backgroundImageData
+        self.assetLoader = assetLoader
     }
 }
 
@@ -36,6 +39,9 @@ public enum VoucherPDFRenderer {
     }
 
     public static func renderPDFData(context input: VoucherRenderContext) -> Data {
+        if let canvas = input.layout.canvas {
+            return VoucherCanvasRenderer.renderPDFData(context: input, canvas: canvas)
+        }
         let layout = input.layout
         let size = layout.pageFormat.sizePt
         let pageW = CGFloat(size.width)

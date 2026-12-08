@@ -52,7 +52,16 @@ struct DocumentEditorView: View {
     @State private var historicalFollowUps: [HistoricalFollowUp] = []
     @State private var derivedInvoices: [Document] = []
 
-    @State private var showPDFPreview: Bool = true
+    enum EditorViewMode: String, CaseIterable, Identifiable {
+        case edit = "Edit"
+        case pdf = "PDF Preview"
+        var id: String { rawValue }
+    }
+
+    @State private var viewMode: EditorViewMode = .edit
+    @State private var showInspector: Bool = true
+    @State private var sheetZoom: CGFloat = 0.92
+    @State private var sheetNeedsAutoFit: Bool = true
     @State private var previewPDFData: Data?
     @State private var preferFrozenPreview: Bool = true
     @State private var bottomTab: BottomTab = .none
@@ -105,6 +114,26 @@ struct DocumentEditorView: View {
         appState.layouts.filter { $0.documentKind == doc.kind && !$0.archived }
     }
 
+    private var activeLayoutConfig: LayoutConfig {
+        appState.layouts.first(where: { $0.id == doc.layoutId })?.config
+            ?? appState.layouts.first(where: { $0.documentKind == doc.kind && $0.isDefault })?.config
+            ?? LayoutConfig()
+    }
+
+    private var activeClient: Client? {
+        appState.clients.first(where: { $0.id == doc.clientId })
+    }
+
+    private var activeProject: Project? {
+        appState.projects.first(where: { $0.id == doc.projectId })
+    }
+
+    private var activePaymentMethod: PaymentMethod? {
+        appState.paymentMethods.first(where: { $0.id == doc.paymentMethodId })
+            ?? appState.paymentMethods.first(where: { $0.isDefault })
+            ?? appState.paymentMethods.first
+    }
+
     var body: some View {
         VStack(spacing: 0) {
             // Top Action Bar
@@ -113,22 +142,27 @@ struct DocumentEditorView: View {
                 .fill(ChiffresTheme.hairline)
                 .frame(height: 1)
 
-            if showPDFPreview {
-                ResizableSplitView(
-                    initialLeadingWidth: 500,
-                    minLeadingWidth: 420,
-                    maxLeadingWidth: 760,
-                    minTrailingWidth: 320
-                ) {
-                    editorMainScroll
-                } trailing: {
-                    pdfPreviewPane
+            HStack(spacing: 0) {
+                // Center: WYSIWYG A4 Paper Editor ↔ Live Multi-Page PDF Preview
+                centerWorkspace
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .clipped()
+
+                // Right: Toggleable Document Inspector (Metadata, Layout, VAT, Payments/Audit)
+                if showInspector {
+                    Rectangle()
+                        .fill(ChiffresTheme.hairline)
+                        .frame(width: 1)
+                    documentInspectorPane
+                        .frame(width: 296)
+                        .clipped()
                 }
-            } else {
-                editorMainScroll
             }
         }
         .onAppear { loadDetails() }
+        .onChange(of: viewMode) { _, newMode in
+            if newMode == .pdf { refreshPreview() }
+        }
         .onChange(of: preferFrozenPreview) { _, _ in refreshPreview() }
         .sheet(isPresented: $showPaymentSheet) { paymentSheet }
         .sheet(isPresented: $showConvertSheet) { convertEstimateSheet }
@@ -140,6 +174,246 @@ struct DocumentEditorView: View {
         } message: {
             Text("Unlocking will be recorded in the document's audit trail.")
         }
+    }
+
+    @ViewBuilder
+    private var centerWorkspace: some View {
+        if viewMode == .edit {
+            VStack(spacing: 0) {
+                // Compact WYSIWYG Tool Strip (Quick Add + Zoom)
+                HStack(spacing: 8) {
+                    if !doc.isLocked {
+                        Button { addItem(kind: .cost) } label: {
+                            Label("Line", systemImage: "plus").font(.caption)
+                        }
+                        .buttonStyle(.chiffresGhost)
+
+                        Button { addItem(kind: .group) } label: {
+                            Label("Group", systemImage: "folder.badge.plus").font(.caption)
+                        }
+                        .buttonStyle(.chiffresGhost)
+
+                        Button { showCatalogPicker = true } label: {
+                            Label("Catalog", systemImage: "books.vertical").font(.caption)
+                        }
+                        .buttonStyle(.chiffresGhost)
+                    } else {
+                        Label("Locked Document", systemImage: "lock.fill")
+                            .font(.caption.weight(.medium))
+                            .foregroundStyle(ChiffresTheme.inkSecondary)
+                    }
+
+                    Spacer()
+
+                    // Zoom Controls (plus Trackpad Pinch-to-Zoom)
+                    HStack(spacing: 2) {
+                        Button { sheetZoom = max(0.45, (sheetZoom - 0.12)) } label: {
+                            Image(systemName: "minus.magnifyingglass").font(.caption)
+                        }
+                        .buttonStyle(.chiffresGhost)
+                        .keyboardShortcut("-", modifiers: .command)
+
+                        Text("\(Int((sheetZoom * 100).rounded()))%")
+                            .font(.caption.monospacedDigit())
+                            .foregroundStyle(ChiffresTheme.inkSecondary)
+                            .frame(minWidth: 36)
+
+                        Button { sheetZoom = min(2.2, (sheetZoom + 0.12)) } label: {
+                            Image(systemName: "plus.magnifyingglass").font(.caption)
+                        }
+                        .buttonStyle(.chiffresGhost)
+                        .keyboardShortcut("+", modifiers: .command)
+
+                        Button("Fit") { sheetNeedsAutoFit = true }
+                            .buttonStyle(.chiffresGhost)
+                            .font(.caption)
+                            .keyboardShortcut("0", modifiers: .command)
+                    }
+                }
+                .padding(.horizontal, 12)
+                .frame(height: 36)
+                .background(ChiffresTheme.canvas)
+
+                Divider()
+
+                let pkg = appState.package
+                WYSIWYGDocumentSheetView(
+                    doc: $doc,
+                    items: $items,
+                    calculation: calculation,
+                    layout: activeLayoutConfig,
+                    profile: appState.profile,
+                    client: activeClient,
+                    project: activeProject,
+                    paymentMethod: activePaymentMethod,
+                    assetLoader: { rel in pkg?.readAsset(relativePath: rel) },
+                    fallbackLogoData: pkg?.readAsset(relativePath: activeLayoutConfig.logoAssetRelPath ?? appState.profile.logoAssetRelPath),
+                    zoom: $sheetZoom,
+                    needsAutoFit: $sheetNeedsAutoFit,
+                    onAddItem: { kind, pctMode in addItem(kind: kind, pctMode: pctMode) },
+                    onAddChildToGroup: { pid, rate in addChildToGroup(parentId: pid, defaultRate: rate) },
+                    onMoveTopLevelItem: { id, delta in moveTopLevelItem(id: id, delta: delta) },
+                    onRemoveItem: { id in removeItem(id: id) },
+                    onOpenCatalog: { showCatalogPicker = true },
+                    onUnlockRequested: { showUnlockAlert = true }
+                )
+            }
+        } else {
+            pdfPreviewPane
+        }
+    }
+
+    private var documentInspectorPane: some View {
+        GeometryReader { geo in
+            ScrollView {
+                VStack(alignment: .leading, spacing: 14) {
+                    // Client & Project
+                    GroupBox("Client & Project") {
+                        VStack(alignment: .leading, spacing: 10) {
+                            field("Client") {
+                                Picker("", selection: $doc.clientId) {
+                                    Text("— Select Client —").tag(String?.none)
+                                    ForEach(appState.clients.filter { !$0.archived || $0.id == doc.clientId }) { c in
+                                        Text(c.displayName).tag(Optional(c.id))
+                                    }
+                                }
+                                .labelsHidden()
+                                .frame(maxWidth: .infinity)
+                            }
+                            field("Project") {
+                                Picker("", selection: $doc.projectId) {
+                                    Text("— None —").tag(String?.none)
+                                    ForEach(filteredProjects) { p in
+                                        Text(p.name).tag(Optional(p.id))
+                                    }
+                                }
+                                .labelsHidden()
+                                .frame(maxWidth: .infinity)
+                            }
+                            field("Title / Lead") {
+                                TextField("Project or billing period...", text: $doc.title)
+                                    .textFieldStyle(.roundedBorder)
+                            }
+                        }
+                        .disabled(doc.isLocked)
+                    }
+                    .groupBoxStyle(.chiffres)
+
+                    // Dates & Number
+                    GroupBox("Dates & Number") {
+                        VStack(alignment: .leading, spacing: 10) {
+                            field("Number") {
+                                TextField("00001", text: $doc.number)
+                                    .textFieldStyle(.roundedBorder)
+                                    .font(.callout.monospacedDigit())
+                            }
+                            HStack(spacing: 8) {
+                                field("Issue Date") {
+                                    DatePicker("", selection: $doc.issueDate, displayedComponents: .date)
+                                        .labelsHidden()
+                                        .controlSize(.small)
+                                }
+                                field(doc.kind == .estimate ? "Valid Until" : "Due Date") {
+                                    DatePicker("", selection: Binding(
+                                        get: { doc.dueDate ?? Calendar.current.date(byAdding: .day, value: doc.paymentDays, to: doc.issueDate) ?? doc.issueDate },
+                                        set: { doc.dueDate = $0 }
+                                    ), displayedComponents: .date)
+                                    .labelsHidden()
+                                    .controlSize(.small)
+                                }
+                            }
+                            HStack {
+                                Text("Terms").font(.caption).foregroundStyle(ChiffresTheme.inkSecondary)
+                                Spacer()
+                                Stepper("\(doc.paymentDays) days", value: $doc.paymentDays, in: 0...180)
+                                    .font(.caption.monospacedDigit())
+                                    .controlSize(.small)
+                            }
+                        }
+                        .disabled(doc.isLocked)
+                    }
+                    .groupBoxStyle(.chiffres)
+
+                    // Layout, Currency & VAT
+                    GroupBox("Layout, Currency & VAT") {
+                        VStack(alignment: .leading, spacing: 10) {
+                            field("Layout") {
+                                Picker("", selection: $doc.layoutId) {
+                                    ForEach(matchingLayouts) { l in Text(l.name).tag(Optional(l.id)) }
+                                }
+                                .labelsHidden()
+                                .frame(maxWidth: .infinity)
+                            }
+                            HStack(spacing: 8) {
+                                field("Language") {
+                                    Picker("", selection: $doc.language) {
+                                        ForEach(DocumentLanguage.allCases) { lang in Text(lang.rawValue.uppercased()).tag(lang) }
+                                    }
+                                    .labelsHidden()
+                                    .pickerStyle(.segmented)
+                                }
+                            }
+                            HStack(spacing: 8) {
+                                field("Currency") {
+                                    Picker("", selection: $doc.currencyCode) {
+                                        ForEach(appState.currencies) { cur in Text(cur.code).tag(cur.code) }
+                                    }
+                                    .labelsHidden()
+                                    .frame(maxWidth: .infinity)
+                                }
+                                if doc.currencyCode != "CHF" {
+                                    field("FX Rate") {
+                                        TextField("1.00", text: $doc.exchangeRateToCHF)
+                                            .textFieldStyle(.roundedBorder)
+                                            .font(.caption.monospacedDigit())
+                                    }
+                                }
+                            }
+                            if doc.kind == .invoice {
+                                field("Pay To") {
+                                    Picker("", selection: $doc.paymentMethodId) {
+                                        Text("Default Bank").tag(String?.none)
+                                        ForEach(appState.paymentMethods) { pm in Text(pm.name).tag(Optional(pm.id)) }
+                                    }
+                                    .labelsHidden()
+                                    .frame(maxWidth: .infinity)
+                                }
+                            }
+                            Divider()
+                            HStack {
+                                Toggle("VAT", isOn: $doc.vatEnabled)
+                                    .font(.caption)
+                                Spacer()
+                                if doc.vatEnabled {
+                                    TextField("8.1", text: $doc.vatRate)
+                                        .textFieldStyle(.roundedBorder)
+                                        .font(.caption.monospacedDigit())
+                                        .frame(width: 48)
+                                    Text("%").font(.caption).foregroundStyle(ChiffresTheme.inkSecondary)
+                                }
+                            }
+                            HStack {
+                                Text("Discount").font(.caption).foregroundStyle(ChiffresTheme.inkSecondary)
+                                Spacer()
+                                TextField("0", text: $doc.documentDiscountPercent)
+                                    .textFieldStyle(.roundedBorder)
+                                    .font(.caption.monospacedDigit())
+                                    .frame(width: 48)
+                                Text("%").font(.caption).foregroundStyle(ChiffresTheme.inkSecondary)
+                            }
+                        }
+                        .disabled(doc.isLocked)
+                    }
+                    .groupBoxStyle(.chiffres)
+
+                    // Payments / Audit / Related
+                    bottomInfoSection
+                }
+                .padding(14)
+                .frame(width: geo.size.width, alignment: .leading)
+            }
+        }
+        .background(ChiffresTheme.surface)
     }
 
     private var editorMainScroll: some View {
@@ -220,8 +494,16 @@ struct DocumentEditorView: View {
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 8) {
                     Text("\(doc.kind.displayName) \(doc.number.isEmpty ? "(Draft)" : doc.number)")
-                        .font(.title3.weight(.semibold).monospacedDigit())
+                        .font(.subheadline.weight(.semibold).monospacedDigit())
                     DocumentStatusBadge(document: doc)
+                    Picker("View Mode", selection: $viewMode) {
+                        ForEach(EditorViewMode.allCases) { m in
+                            Text(m.rawValue).tag(m)
+                        }
+                    }
+                    .labelsHidden()
+                    .pickerStyle(.segmented)
+                    .fixedSize()
                     if let recId = doc.recurringTemplateId,
                        let tpl = appState.recurringTemplates.first(where: { $0.id == recId }) {
                         Button {
@@ -347,15 +629,15 @@ struct DocumentEditorView: View {
             .keyboardShortcut("e", modifiers: .command)
 
             Button {
-                showPDFPreview.toggle()
+                showInspector.toggle()
             } label: {
                 Image(systemName: "sidebar.right")
             }
-            .buttonStyle(.chiffresGhost(active: showPDFPreview))
-            .help("Toggle Live PDF Preview")
+            .buttonStyle(.chiffresGhost(active: showInspector))
+            .help("Toggle Document Inspector")
         }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 10)
+        .padding(.horizontal, 14)
+        .frame(height: 44)
         .background(ChiffresTheme.surface)
     }
 

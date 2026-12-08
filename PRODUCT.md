@@ -4,7 +4,7 @@
 
 ## Platform
 
-macOS (native SwiftUI, macOS 15+) as the primary desktop app, plus a native iOS & iPadOS companion app (`ChiffresIOS`, iOS/iPadOS 18+) with a Share Extension (`ChiffresShareExtension`). Both share `ChiffresCore` and `ChiffresPDF` and operate on the same portable `.chiffres` package in iCloud Drive.
+ios
 
 ## Users
 
@@ -20,6 +20,7 @@ Local-first, Swiss-specific alternative to cloud invoicing tools, and a successo
 
 ## Operating Context
 
+- Native Apple platforms: macOS 15+ SwiftUI primary desktop app (`Chiffres`) plus iOS/iPadOS 18+ companion app (`ChiffresIOS`) with Share Extension (`ChiffresShareExtension`), sharing `ChiffresCore` and `ChiffresPDF`.
 - Documents are produced as A4 PDFs with a SIX Swiss QR-bill, per-document language (FR / EN / DE) and currency (CHF, EUR).
 - The editor sits beside a live PDF preview; sent documents are soft-locked with an audited unlock.
 - Data is stored in a `.chiffres` folder (SQLite, backups, assets, frozen PDFs), possibly in iCloud Drive.

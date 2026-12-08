@@ -375,12 +375,14 @@ final class AppState {
             ?? VoucherLayoutConfig()
         let logoData = package?.readAsset(relativePath: layoutCfg.logoAssetRelPath ?? profile.logoAssetRelPath)
         let bgData = package?.readAsset(relativePath: layoutCfg.backgroundImageRelPath)
+        let pkg = self.package
         let ctx = VoucherRenderContext(
             voucher: voucher,
             profile: profile,
             layout: layoutCfg,
             logoData: logoData,
-            backgroundImageData: bgData
+            backgroundImageData: bgData,
+            assetLoader: { rel in pkg?.readAsset(relativePath: rel) }
         )
         return VoucherPDFRenderer.renderPDFData(context: ctx)
     }
@@ -467,6 +469,7 @@ final class AppState {
         let logoData = package?.readAsset(relativePath: layoutCfg.logoAssetRelPath ?? profile.logoAssetRelPath)
         let sigData = package?.readAsset(relativePath: layoutCfg.signatureAssetRelPath ?? profile.signatureAssetRelPath)
 
+        let pkg = self.package
         let ctx = DocumentRenderContext(
             document: document,
             items: items,
@@ -476,7 +479,8 @@ final class AppState {
             paymentMethod: pm,
             layout: layoutCfg,
             logoData: logoData,
-            signatureData: sigData
+            signatureData: sigData,
+            assetLoader: { rel in pkg?.readAsset(relativePath: rel) }
         )
         return DocumentPDFRenderer.renderPDFData(context: ctx)
     }

@@ -19,6 +19,7 @@ public struct DocumentRenderContext: Sendable {
     public let layout: LayoutConfig
     public let logoData: Data?
     public let signatureData: Data?
+    public let assetLoader: (@Sendable (String) -> Data?)?
 
     public init(
         document: Document,
@@ -29,7 +30,8 @@ public struct DocumentRenderContext: Sendable {
         paymentMethod: PaymentMethod?,
         layout: LayoutConfig,
         logoData: Data? = nil,
-        signatureData: Data? = nil
+        signatureData: Data? = nil,
+        assetLoader: (@Sendable (String) -> Data?)? = nil
     ) {
         self.document = document
         self.items = items
@@ -40,6 +42,7 @@ public struct DocumentRenderContext: Sendable {
         self.layout = layout
         self.logoData = logoData
         self.signatureData = signatureData
+        self.assetLoader = assetLoader
     }
 }
 
@@ -52,6 +55,13 @@ public enum DocumentPDFRenderer {
     }
 
     public static func renderPDFData(context input: DocumentRenderContext) -> Data {
+        if let canvas = input.layout.canvas {
+            return DocumentCanvasRenderer.renderPDFData(context: input, canvas: canvas)
+        }
+        if input.layout.footerMode == .fullSwissQRBill {
+            let synthesized = input.layout.resolvedCanvas(kind: input.document.kind)
+            return DocumentCanvasRenderer.renderPDFData(context: input, canvas: synthesized)
+        }
         let layout = input.layout
         let pageW = CGFloat(layout.pageWidthPt)
         let pageH = CGFloat(layout.pageHeightPt)
@@ -458,6 +468,9 @@ public enum DocumentPDFRenderer {
             ctx.strokePath()
             ctx.restoreGState()
 
+        case .fullSwissQRBill:
+            break
+
         case .none:
             break
         }
@@ -485,6 +498,17 @@ public enum DocumentPDFRenderer {
     }
 
     // MARK: - CGV 2-Column Annex
+
+    internal static func renderCGVAnnexExternal(
+        ctx: CGContext,
+        layout: LayoutConfig,
+        pageW: CGFloat,
+        pageH: CGFloat,
+        textColor: PlatformColor,
+        smallFont: PlatformFont
+    ) {
+        renderCGVAnnex(ctx: ctx, layout: layout, pageW: pageW, pageH: pageH, textColor: textColor, smallFont: smallFont)
+    }
 
     private static func renderCGVAnnex(
         ctx: CGContext,
@@ -617,6 +641,8 @@ public enum DocumentPDFRenderer {
             let approval = layout.signatureApprovalText(for: input.document.language, number: input.document.number)
             let appH = measureMultiline(approval, font: regularFont, width: contentW, lineSpacing: 2.5)
             h += 12 + appH + 16 + 116
+        case .fullSwissQRBill:
+            h += mm(105)
         case .none:
             h += 8
         }

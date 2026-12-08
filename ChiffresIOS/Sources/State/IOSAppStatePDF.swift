@@ -33,10 +33,12 @@ extension IOSAppState {
             in: packageURL
         )
 
+        let pkgURL = packageURL
         let ctx = DocumentRenderContext(
             document: document, items: items, profile: profile,
             client: client, project: project, paymentMethod: pm,
-            layout: layoutCfg, logoData: logoData, signatureData: sigData
+            layout: layoutCfg, logoData: logoData, signatureData: sigData,
+            assetLoader: { rel in IOSPackageCoordinator.readFileData(relativePath: rel, in: pkgURL) }
         )
         return DocumentPDFRenderer.renderPDFData(context: ctx)
     }
