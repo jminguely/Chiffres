@@ -375,4 +375,86 @@ struct Milestone1Tests {
         #expect(remainingDocs.count == 3)
         #expect(remainingDocs.allSatisfy { $0.recurringTemplateId == nil })
     }
+
+    @Test("Creating, converting, and billing documents survives deleted layouts and dangling default FKs")
+    func danglingForeignKeysResilience() throws {
+        let tempRoot = FileManager.default.temporaryDirectory
+            .appendingPathComponent("FKResilience-\(UUID().uuidString).chiffres", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tempRoot) }
+
+        let pkg = try ChiffresPackage(rootURL: tempRoot)
+        defer { pkg.releaseLock() }
+        let store = ChiffresStore(package: pkg)
+
+        // Create a custom invoice layout first, then delete the seeded default layout referenced by profile & client
+        var customInv = LayoutTemplate(name: "Custom Invoice", documentKind: .invoice, isDefault: true)
+        try store.saveLayout(customInv)
+
+        let seededInvId = DefaultLayouts.factureId
+        let client = Client(
+            organization: "Acme SA",
+            defaultPaymentMethodId: "missing-pm-id",
+            defaultEstimateLayoutId: "missing-est-layout",
+            defaultInvoiceLayoutId: seededInvId
+        )
+        try store.saveClient(client, markLocallyModified: false)
+
+        // Deleting a layout clears dangling defaults from business_profile and clients
+        try store.deleteLayout(id: seededInvId)
+        let repairedClient = try #require(try store.fetchClient(id: client.id))
+        #expect(repairedClient.defaultInvoiceLayoutId == nil)
+        let repairedProfile = try store.fetchProfile()
+        #expect(repairedProfile.defaultInvoiceLayoutId == customInv.id)
+
+        // Now force dangling FKs directly and delete ALL layouts, voucher layouts, and payment methods
+        var badProfile = try store.fetchProfile()
+        badProfile.defaultEstimateLayoutId = "deleted-est"
+        badProfile.defaultInvoiceLayoutId = "deleted-inv"
+        badProfile.defaultVoucherLayoutId = "deleted-voucher-layout"
+        try store.saveProfile(badProfile)
+
+        for l in try store.fetchLayouts(includeArchived: true) {
+            try store.deleteLayout(id: l.id)
+        }
+        for vl in try store.fetchVoucherLayouts(includeArchived: true) {
+            try store.deleteVoucherLayout(id: vl.id)
+        }
+        for pm in try store.fetchPaymentMethods() {
+            try store.deletePaymentMethod(id: pm.id)
+        }
+
+        // Creating estimate & invoice with dangling client/profile defaults must not fail with SQLite error 19
+        let est = try store.createDraftDocument(kind: .estimate, clientId: client.id, title: "Offre test")
+        #expect(est.layoutId == nil)
+        #expect(est.paymentMethodId == nil)
+
+        var inv = try store.createDraftDocument(kind: .invoice, clientId: client.id, title: "Facture test")
+        #expect(inv.layoutId == nil)
+        #expect(inv.paymentMethodId == nil)
+
+        let converted = try store.convertEstimateToInvoice(estimateId: est.id)
+        #expect(converted.layoutId == nil)
+        #expect(converted.paymentMethodId == nil)
+
+        let duplicated = try store.duplicateDocument(documentId: converted.id)
+        #expect(duplicated.layoutId == nil)
+        #expect(duplicated.paymentMethodId == nil)
+
+        inv.layoutId = "nonexistent-layout"
+        inv.paymentMethodId = "nonexistent-pm"
+        inv.projectId = "nonexistent-project"
+        let saved = try store.saveDocument(inv, items: [])
+        #expect(saved.layoutId == nil)
+        #expect(saved.paymentMethodId == nil)
+        #expect(saved.projectId == nil)
+
+        let voucher = try store.createManualVoucher(clientId: client.id)
+        #expect(voucher.layoutId == nil)
+
+        // With one remaining valid custom layout, creation falls back to that valid layout
+        customInv.isDefault = false
+        try store.saveLayout(customInv)
+        let fallbackInv = try store.createDraftDocument(kind: .invoice, clientId: client.id, title: "Fallback")
+        #expect(fallbackInv.layoutId == customInv.id)
+    }
 }

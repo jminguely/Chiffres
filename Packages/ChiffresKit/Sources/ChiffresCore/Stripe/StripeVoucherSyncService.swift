@@ -291,7 +291,10 @@ public enum StripeVoucherSyncService {
                     currencyCode: intent.currency.uppercased(),
                     purchaseDate: purchaseDate,
                     validUntil: validUntil,
-                    layoutId: profile.defaultVoucherLayoutId ?? DefaultVoucherLayouts.a5LandscapeId,
+                    layoutId: try ChiffresStore.resolveValidVoucherLayoutId(
+                        db,
+                        candidates: [profile.defaultVoucherLayoutId, DefaultVoucherLayouts.a5LandscapeId]
+                    ),
                     language: .fr,
                     notes: "",
                     stripePaymentIntentId: intent.id,

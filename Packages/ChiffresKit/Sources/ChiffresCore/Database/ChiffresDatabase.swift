@@ -592,6 +592,60 @@ public final class ChiffresDatabase: Sendable {
             try db.create(index: "idx_documents_recurringTemplateId", on: "documents", columns: ["recurringTemplateId"])
         }
 
+        migrator.registerMigration("v9_repair_dangling_defaults") { db in
+            try db.execute(sql: """
+                UPDATE business_profile
+                SET defaultEstimateLayoutId = (
+                    SELECT id FROM layouts
+                    WHERE archived = 0 AND documentKind = 'estimate'
+                    ORDER BY isDefault DESC, name ASC
+                    LIMIT 1
+                )
+                WHERE defaultEstimateLayoutId IS NOT NULL
+                  AND defaultEstimateLayoutId NOT IN (SELECT id FROM layouts)
+            """)
+            try db.execute(sql: """
+                UPDATE business_profile
+                SET defaultInvoiceLayoutId = (
+                    SELECT id FROM layouts
+                    WHERE archived = 0 AND documentKind = 'invoice'
+                    ORDER BY isDefault DESC, name ASC
+                    LIMIT 1
+                )
+                WHERE defaultInvoiceLayoutId IS NOT NULL
+                  AND defaultInvoiceLayoutId NOT IN (SELECT id FROM layouts)
+            """)
+            try db.execute(sql: """
+                UPDATE business_profile
+                SET defaultVoucherLayoutId = (
+                    SELECT id FROM voucher_layouts
+                    WHERE archived = 0
+                    ORDER BY isDefault DESC, name ASC
+                    LIMIT 1
+                )
+                WHERE defaultVoucherLayoutId IS NOT NULL
+                  AND defaultVoucherLayoutId NOT IN (SELECT id FROM voucher_layouts)
+            """)
+            try db.execute(sql: """
+                UPDATE clients
+                SET defaultEstimateLayoutId = NULL
+                WHERE defaultEstimateLayoutId IS NOT NULL
+                  AND defaultEstimateLayoutId NOT IN (SELECT id FROM layouts)
+            """)
+            try db.execute(sql: """
+                UPDATE clients
+                SET defaultInvoiceLayoutId = NULL
+                WHERE defaultInvoiceLayoutId IS NOT NULL
+                  AND defaultInvoiceLayoutId NOT IN (SELECT id FROM layouts)
+            """)
+            try db.execute(sql: """
+                UPDATE clients
+                SET defaultPaymentMethodId = NULL
+                WHERE defaultPaymentMethodId IS NOT NULL
+                  AND defaultPaymentMethodId NOT IN (SELECT id FROM payment_methods)
+            """)
+        }
+
         return migrator
     }
 }

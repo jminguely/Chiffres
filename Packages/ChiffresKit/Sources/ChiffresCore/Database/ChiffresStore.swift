@@ -84,6 +84,74 @@ public final class ChiffresStore: Sendable {
         self.init(database: package.database, package: package)
     }
 
+    // MARK: - Foreign Key Sanitization Helpers
+
+    static func resolveValidLayoutId(
+        _ db: Database,
+        candidates: [String?],
+        kind: DocumentKind
+    ) throws -> String? {
+        for case let candidate? in candidates where !candidate.isEmpty {
+            if try LayoutTemplate.exists(db, key: candidate) {
+                return candidate
+            }
+        }
+        return try LayoutTemplate
+            .filter(Column("archived") == false && Column("documentKind") == kind.rawValue)
+            .order(Column("isDefault").desc, Column("name").asc)
+            .fetchOne(db)?.id
+    }
+
+    static func resolveValidPaymentMethodId(
+        _ db: Database,
+        candidates: [String?]
+    ) throws -> String? {
+        for case let candidate? in candidates where !candidate.isEmpty {
+            if try PaymentMethod.exists(db, key: candidate) {
+                return candidate
+            }
+        }
+        return try PaymentMethod
+            .order(Column("isDefault").desc, Column("name").asc)
+            .fetchOne(db)?.id
+    }
+
+    static func resolveValidVoucherLayoutId(
+        _ db: Database,
+        candidates: [String?]
+    ) throws -> String? {
+        for case let candidate? in candidates where !candidate.isEmpty {
+            if try VoucherLayout.exists(db, key: candidate) {
+                return candidate
+            }
+        }
+        return try VoucherLayout
+            .filter(Column("archived") == false)
+            .order(Column("isDefault").desc, Column("name").asc)
+            .fetchOne(db)?.id
+    }
+
+    static func sanitizeDocumentForeignKeys(_ db: Database, doc: inout Document) throws {
+        if let cid = doc.clientId, !(try Client.exists(db, key: cid)) {
+            doc.clientId = nil
+        }
+        if let pid = doc.projectId, !(try Project.exists(db, key: pid)) {
+            doc.projectId = nil
+        }
+        if let lid = doc.layoutId, !(try LayoutTemplate.exists(db, key: lid)) {
+            doc.layoutId = try resolveValidLayoutId(db, candidates: [], kind: doc.kind)
+        }
+        if let pmid = doc.paymentMethodId, !(try PaymentMethod.exists(db, key: pmid)) {
+            doc.paymentMethodId = try resolveValidPaymentMethodId(db, candidates: [])
+        }
+        if let seid = doc.sourceEstimateId, !(try Document.exists(db, key: seid)) {
+            doc.sourceEstimateId = nil
+        }
+        if let rtid = doc.recurringTemplateId, !(try RecurringTemplate.exists(db, key: rtid)) {
+            doc.recurringTemplateId = nil
+        }
+    }
+
     // MARK: - Profile & Settings
 
     public func fetchProfile() throws -> BusinessProfile {
@@ -124,6 +192,10 @@ public final class ChiffresStore: Sendable {
 
     public func deletePaymentMethod(id: String) throws {
         try database.dbQueue.write { db in
+            try db.execute(
+                sql: "UPDATE clients SET defaultPaymentMethodId = NULL WHERE defaultPaymentMethodId = ?",
+                arguments: [id]
+            )
             _ = try PaymentMethod.deleteOne(db, key: id)
         }
     }
@@ -158,6 +230,24 @@ public final class ChiffresStore: Sendable {
     public func deleteLayout(id: String) throws {
         try database.dbQueue.write { db in
             _ = try LayoutTemplate.deleteOne(db, key: id)
+            let fallbackEst = try Self.resolveValidLayoutId(db, candidates: [], kind: .estimate)
+            let fallbackInv = try Self.resolveValidLayoutId(db, candidates: [], kind: .invoice)
+            try db.execute(
+                sql: "UPDATE business_profile SET defaultEstimateLayoutId = ? WHERE defaultEstimateLayoutId = ?",
+                arguments: [fallbackEst, id]
+            )
+            try db.execute(
+                sql: "UPDATE business_profile SET defaultInvoiceLayoutId = ? WHERE defaultInvoiceLayoutId = ?",
+                arguments: [fallbackInv, id]
+            )
+            try db.execute(
+                sql: "UPDATE clients SET defaultEstimateLayoutId = NULL WHERE defaultEstimateLayoutId = ?",
+                arguments: [id]
+            )
+            try db.execute(
+                sql: "UPDATE clients SET defaultInvoiceLayoutId = NULL WHERE defaultInvoiceLayoutId = ?",
+                arguments: [id]
+            )
         }
     }
 
@@ -375,23 +465,31 @@ public final class ChiffresStore: Sendable {
             let currencyCode = client?.defaultCurrencyCode ?? profile.defaultCurrencyCode
             let exchangeRate = currencies.first(where: { $0.code == currencyCode })?.rateDecimal ?? 1
             let paymentDays = client?.defaultPaymentDays ?? profile.defaultPaymentDays
-            let layoutId: String? = kind == .estimate
-                ? (client?.defaultEstimateLayoutId ?? profile.defaultEstimateLayoutId ?? DefaultLayouts.devisId)
-                : (client?.defaultInvoiceLayoutId ?? profile.defaultInvoiceLayoutId ?? DefaultLayouts.factureId)
+            let layoutCandidates: [String?] = kind == .estimate
+                ? [client?.defaultEstimateLayoutId, profile.defaultEstimateLayoutId, DefaultLayouts.devisId]
+                : [client?.defaultInvoiceLayoutId, profile.defaultInvoiceLayoutId, DefaultLayouts.factureId]
+            let layoutId = try Self.resolveValidLayoutId(db, candidates: layoutCandidates, kind: kind)
+            let paymentMethodId = try Self.resolveValidPaymentMethodId(
+                db,
+                candidates: [client?.defaultPaymentMethodId, defaultPaymentMethod?.id]
+            )
+            let validProjectId: String? = try projectId.flatMap { pid in
+                try Project.exists(db, key: pid) ? pid : nil
+            }
 
             let now = Date()
             let dueDate = Calendar.current.date(byAdding: .day, value: kind == .estimate ? 90 : paymentDays, to: now)
 
-            let doc = Document(
+            var doc = Document(
                 kind: kind,
                 number: SwissFormat.documentNumber(numberInt, padding: profile.numberPadding),
                 title: title,
                 status: .draft,
                 isLocked: false,
-                clientId: clientId,
-                projectId: projectId,
+                clientId: client?.id,
+                projectId: validProjectId,
                 layoutId: layoutId,
-                paymentMethodId: client?.defaultPaymentMethodId ?? defaultPaymentMethod?.id,
+                paymentMethodId: paymentMethodId,
                 issueDate: now,
                 dueDate: dueDate,
                 paymentDays: paymentDays,
@@ -401,6 +499,7 @@ public final class ChiffresStore: Sendable {
                 vatRate: profile.defaultVatRateDecimal,
                 language: client?.defaultLanguage ?? .fr
             )
+            try Self.sanitizeDocumentForeignKeys(db, doc: &doc)
             try doc.insert(db)
             return doc
         }
@@ -437,6 +536,7 @@ public final class ChiffresStore: Sendable {
             doc.cachedPaid = paidSum.exactString
             doc.cachedBalance = balance.exactString
 
+            try Self.sanitizeDocumentForeignKeys(db, doc: &doc)
             try doc.save(db)
 
             // Replace items for this document, respecting FK parent order (top-level first, then children)
@@ -555,6 +655,7 @@ public final class ChiffresStore: Sendable {
             copyDoc.cachedPaid = "0"
             copyDoc.cachedBalance = calc.grandTotal.exactString
 
+            try Self.sanitizeDocumentForeignKeys(db, doc: &copyDoc)
             try copyDoc.insert(db)
             for item in copiedItems where item.parentItemId == nil { try item.insert(db) }
             for item in copiedItems where item.parentItemId != nil { try item.insert(db) }
@@ -679,7 +780,15 @@ public final class ChiffresStore: Sendable {
             profile.nextInvoiceNumber += 1
             try profile.save(db)
 
-            let invoiceLayoutId = client?.defaultInvoiceLayoutId ?? profile.defaultInvoiceLayoutId ?? DefaultLayouts.factureId
+            let invoiceLayoutId = try Self.resolveValidLayoutId(
+                db,
+                candidates: [client?.defaultInvoiceLayoutId, profile.defaultInvoiceLayoutId, DefaultLayouts.factureId],
+                kind: .invoice
+            )
+            let resolvedPaymentMethodId = try Self.resolveValidPaymentMethodId(
+                db,
+                candidates: [estimate.paymentMethodId, client?.defaultPaymentMethodId]
+            )
             let now = Date()
             let paymentDays = client?.defaultPaymentDays ?? profile.defaultPaymentDays
 
@@ -693,7 +802,7 @@ public final class ChiffresStore: Sendable {
                 clientId: estimate.clientId,
                 projectId: estimate.projectId,
                 layoutId: invoiceLayoutId,
-                paymentMethodId: estimate.paymentMethodId ?? client?.defaultPaymentMethodId,
+                paymentMethodId: resolvedPaymentMethodId,
                 sourceEstimateId: estimate.id,
                 billingFraction: fraction,
                 issueDate: now,
@@ -760,6 +869,7 @@ public final class ChiffresStore: Sendable {
             invoice.cachedPaid = "0"
             invoice.cachedBalance = calc.grandTotal.exactString
 
+            try Self.sanitizeDocumentForeignKeys(db, doc: &invoice)
             try invoice.insert(db)
             for item in newItems where item.parentItemId == nil { try item.insert(db) }
             for item in newItems where item.parentItemId != nil { try item.insert(db) }
@@ -901,12 +1011,15 @@ public final class ChiffresStore: Sendable {
                 .replacingOccurrences(of: "{YYYY}", with: yearStr)
 
             let rate = currencies.first(where: { $0.code == tpl.currencyCode })?.rateDecimal ?? 1
-            let existingLayouts = try LayoutTemplate.fetchAll(db)
-            let validLayoutIds = Set(existingLayouts.map(\.id))
-            let candidateLayoutId = tpl.layoutId ?? profile.defaultInvoiceLayoutId ?? DefaultLayouts.factureId
-            let resolvedLayoutId = validLayoutIds.contains(candidateLayoutId)
-                ? candidateLayoutId
-                : existingLayouts.first(where: { !$0.archived && $0.documentKind == .invoice })?.id
+            let resolvedLayoutId = try Self.resolveValidLayoutId(
+                db,
+                candidates: [tpl.layoutId, profile.defaultInvoiceLayoutId, DefaultLayouts.factureId],
+                kind: .invoice
+            )
+            let resolvedPaymentMethodId = try Self.resolveValidPaymentMethodId(
+                db,
+                candidates: [tpl.paymentMethodId]
+            )
 
             var doc = Document(
                 kind: .invoice,
@@ -918,7 +1031,7 @@ public final class ChiffresStore: Sendable {
                 clientId: tpl.clientId,
                 projectId: tpl.projectId,
                 layoutId: resolvedLayoutId,
-                paymentMethodId: tpl.paymentMethodId,
+                paymentMethodId: resolvedPaymentMethodId,
                 recurringTemplateId: tpl.id,
                 issueDate: issueDate,
                 dueDate: Calendar.current.date(byAdding: .day, value: tpl.paymentDays, to: issueDate),
@@ -953,6 +1066,7 @@ public final class ChiffresStore: Sendable {
             doc.cachedTotal = calc.grandTotal.exactString
             doc.cachedBalance = calc.grandTotal.exactString
 
+            try Self.sanitizeDocumentForeignKeys(db, doc: &doc)
             try doc.insert(db)
             for item in items { try item.insert(db) }
 
@@ -1031,6 +1145,14 @@ public final class ChiffresStore: Sendable {
             let resolvedLayoutId: String? = candidateLayoutId.flatMap { validLayoutIds.contains($0) ? $0 : nil }
                 ?? existingLayouts.first(where: { !$0.archived && $0.documentKind == .invoice })?.id
 
+            let resolvedPaymentMethodId = try Self.resolveValidPaymentMethodId(
+                db,
+                candidates: [doc.paymentMethodId, client?.defaultPaymentMethodId]
+            )
+            let validProjectId: String? = try doc.projectId.flatMap { pid in
+                try Project.exists(db, key: pid) ? pid : nil
+            }
+
             let nextDueDate: Date = (doc.kind == .invoice)
                 ? interval.nextDate(from: doc.issueDate)
                 : now
@@ -1039,9 +1161,9 @@ public final class ChiffresStore: Sendable {
                 name: templateName,
                 invoiceTitle: invoiceTitle,
                 clientId: clientId,
-                projectId: doc.projectId,
+                projectId: validProjectId,
                 layoutId: resolvedLayoutId,
-                paymentMethodId: doc.paymentMethodId ?? client?.defaultPaymentMethodId,
+                paymentMethodId: resolvedPaymentMethodId,
                 currencyCode: doc.currencyCode,
                 language: doc.language,
                 interval: interval,
@@ -1447,6 +1569,20 @@ public final class ChiffresStore: Sendable {
                 let rate = currencies.first(where: { $0.code == currencyCode })?.rateDecimal ?? 1
                 let now = Date()
                 let paymentDays = client?.defaultPaymentDays ?? profile.defaultPaymentDays
+                let resolvedLayoutId = try Self.resolveValidLayoutId(
+                    db,
+                    candidates: [
+                        DefaultLayouts.factureHoraireSansConditionId,
+                        client?.defaultInvoiceLayoutId,
+                        profile.defaultInvoiceLayoutId,
+                        DefaultLayouts.factureId
+                    ],
+                    kind: .invoice
+                )
+                let resolvedPaymentMethodId = try Self.resolveValidPaymentMethodId(
+                    db,
+                    candidates: [client?.defaultPaymentMethodId]
+                )
 
                 doc = Document(
                     kind: .invoice,
@@ -1456,8 +1592,8 @@ public final class ChiffresStore: Sendable {
                     isLocked: false,
                     clientId: first.clientId,
                     projectId: first.projectId,
-                    layoutId: DefaultLayouts.factureHoraireSansConditionId,
-                    paymentMethodId: client?.defaultPaymentMethodId,
+                    layoutId: resolvedLayoutId,
+                    paymentMethodId: resolvedPaymentMethodId,
                     issueDate: now,
                     dueDate: Calendar.current.date(byAdding: .day, value: paymentDays, to: now),
                     paymentDays: paymentDays,
@@ -1467,6 +1603,7 @@ public final class ChiffresStore: Sendable {
                     vatRate: profile.defaultVatRateDecimal,
                     language: client?.defaultLanguage ?? .fr
                 )
+                try Self.sanitizeDocumentForeignKeys(db, doc: &doc)
                 try doc.insert(db)
             }
 
@@ -1745,6 +1882,11 @@ public final class ChiffresStore: Sendable {
     public func deleteVoucherLayout(id: String) throws {
         try database.dbQueue.write { db in
             _ = try VoucherLayout.deleteOne(db, key: id)
+            let fallbackVL = try Self.resolveValidVoucherLayoutId(db, candidates: [])
+            try db.execute(
+                sql: "UPDATE business_profile SET defaultVoucherLayoutId = ? WHERE defaultVoucherLayoutId = ?",
+                arguments: [fallbackVL, id]
+            )
         }
     }
 
@@ -1790,9 +1932,16 @@ public final class ChiffresStore: Sendable {
             let code = try Self.allocateVoucherCode(db: db, forDate: purchaseDate)
             let shipping: Decimal = (deliveryType == .printed) ? 2 : 0
             let validUntil = Calendar.current.date(byAdding: .month, value: max(1, profile.defaultVoucherValidityMonths), to: purchaseDate)
+            let validClientId: String? = try clientId.flatMap { cid in
+                try Client.exists(db, key: cid) ? cid : nil
+            }
+            let validLayoutId = try Self.resolveValidVoucherLayoutId(
+                db,
+                candidates: [profile.defaultVoucherLayoutId, DefaultVoucherLayouts.a5LandscapeId]
+            )
             let voucher = Voucher(
                 code: code,
-                clientId: clientId,
+                clientId: validClientId,
                 source: .manual,
                 status: .issued,
                 voucherType: voucherType,
@@ -1808,7 +1957,7 @@ public final class ChiffresStore: Sendable {
                 currencyCode: "CHF",
                 purchaseDate: purchaseDate,
                 validUntil: validUntil,
-                layoutId: profile.defaultVoucherLayoutId ?? DefaultVoucherLayouts.a5LandscapeId,
+                layoutId: validLayoutId,
                 language: language
             )
             try voucher.insert(db)
@@ -1820,6 +1969,12 @@ public final class ChiffresStore: Sendable {
         var copy = voucher
         copy.updatedAt = Date()
         try database.dbQueue.write { db in
+            if let lid = copy.layoutId, !(try VoucherLayout.exists(db, key: lid)) {
+                copy.layoutId = try Self.resolveValidVoucherLayoutId(db, candidates: [])
+            }
+            if let cid = copy.clientId, !(try Client.exists(db, key: cid)) {
+                copy.clientId = nil
+            }
             try copy.save(db)
         }
     }
