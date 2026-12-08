@@ -102,6 +102,7 @@ struct WYSIWYGDocumentSheetView: View {
     let copiedLineCount: Int
     let onCopyLine: (ComputedLineItem) -> Void
     let onPasteLines: () -> Void
+    let richController: RichFormattingController
 
     private let ptPerMm: CGFloat = 72.0 / 25.4
     @State private var pinchBaseZoom: CGFloat? = nil
@@ -635,11 +636,17 @@ struct WYSIWYGDocumentSheetView: View {
                     .font(.system(size: notesSize, weight: .semibold))
                     .foregroundStyle(mutedColor)
                     .disabled(doc.isLocked)
-                TextField("Note text...", text: item.notes, axis: .vertical)
-                    .textFieldStyle(.plain)
-                    .font(.system(size: notesSize))
-                    .foregroundStyle(mutedColor)
-                    .disabled(doc.isLocked)
+                if !doc.isLocked || !InlineMarkup.plainText(from: item.notes.wrappedValue).isEmpty {
+                    InlineRichTextEditor(
+                        markup: item.notes,
+                        placeholder: "Note text...",
+                        fontFamily: tableBlock?.typography.fontFamily ?? canvas.defaultFontFamily,
+                        fontSize: notesSize,
+                        textColor: NSColor(mutedColor),
+                        isEditable: !doc.isLocked,
+                        controller: richController
+                    )
+                }
             }
 
         case .subtotal:
@@ -725,11 +732,17 @@ struct WYSIWYGDocumentSheetView: View {
                             .foregroundStyle(textColor)
                             .disabled(doc.isLocked)
 
-                        TextField("Details / bullet points...", text: item.notes, axis: .vertical)
-                            .textFieldStyle(.plain)
-                            .font(.system(size: notesSize))
-                            .foregroundStyle(textColor.opacity(0.86))
-                            .disabled(doc.isLocked)
+                        if !doc.isLocked || !InlineMarkup.plainText(from: item.notes.wrappedValue).isEmpty {
+                            InlineRichTextEditor(
+                                markup: item.notes,
+                                placeholder: "Details / bullet points...",
+                                fontFamily: tableBlock?.typography.fontFamily ?? canvas.defaultFontFamily,
+                                fontSize: notesSize,
+                                textColor: NSColor(textColor.opacity(0.86)),
+                                isEditable: !doc.isLocked,
+                                controller: richController
+                            )
+                        }
 
                         // Compact inline qty × unit price pill when those columns are hidden in the layout
                         if !doc.isLocked && line.item.kind == .cost && (!cfg.showQuantityColumn || !cfg.showUnitPriceColumn) {
@@ -781,13 +794,17 @@ struct WYSIWYGDocumentSheetView: View {
                     VStack(alignment: .leading, spacing: 3) {
                         ForEach(line.children, id: \.item.id) { child in
                             let childBinding = safeItemBinding(id: child.item.id, fallback: child.item)
-                            HStack(spacing: 4) {
+                            HStack(alignment: .top, spacing: 4) {
                                 Text("•").font(.system(size: notesSize)).foregroundStyle(mutedColor)
-                                TextField("Sub-item note...", text: childBinding.notes)
-                                    .textFieldStyle(.plain)
-                                    .font(.system(size: notesSize))
-                                    .foregroundStyle(textColor.opacity(0.88))
-                                    .disabled(doc.isLocked)
+                                InlineRichTextEditor(
+                                    markup: childBinding.notes,
+                                    placeholder: "Sub-item note...",
+                                    fontFamily: tableBlock?.typography.fontFamily ?? canvas.defaultFontFamily,
+                                    fontSize: notesSize,
+                                    textColor: NSColor(textColor.opacity(0.88)),
+                                    isEditable: !doc.isLocked,
+                                    controller: richController
+                                )
                                 TextField("1", text: childBinding.quantity)
                                     .textFieldStyle(.plain)
                                     .font(.system(size: notesSize).monospacedDigit())

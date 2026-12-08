@@ -77,7 +77,7 @@ struct ContentView: View {
             .animation(.easeOut(duration: 0.2), value: appState.toastMessage)
         }
         .background(ChiffresTheme.canvas)
-        .tint(ChiffresTheme.inkPrimary)
+        .tint(ChiffresTheme.controlTint)
         .groupBoxStyle(.chiffres)
         .sheet(isPresented: $state.showMigrationSheet) {
             GrandTotalMigrationSheet()

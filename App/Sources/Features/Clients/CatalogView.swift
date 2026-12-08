@@ -1,4 +1,5 @@
 import SwiftUI
+import AppKit
 import ChiffresCore
 
 struct CatalogView: View {
@@ -6,6 +7,7 @@ struct CatalogView: View {
 
     @State private var selectedId: String?
     @State private var draftItem: CatalogItem?
+    @State private var richController = RichFormattingController()
 
     var body: some View {
         ResizableSplitView(
@@ -30,7 +32,7 @@ struct CatalogView: View {
                         VStack(alignment: .leading) {
                             Text(item.title).fontWeight(.medium)
                             if !item.notes.isEmpty {
-                                Text(item.notes).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                                Text(InlineMarkup.plainText(from: item.notes)).font(.caption).foregroundStyle(.secondary).lineLimit(1)
                             }
                         }
                         Spacer()
@@ -60,11 +62,32 @@ struct CatalogView: View {
                         Picker("Currency", selection: binding(\.currencyCode)) {
                             ForEach(appState.currencies) { c in Text(c.code).tag(c.code) }
                         }
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text("Default Description / Notes").font(.caption).foregroundStyle(.secondary)
-                            TextEditor(text: binding(\.notes))
-                                .frame(height: 120)
-                                .border(Color.secondary.opacity(0.25))
+                        VStack(alignment: .leading, spacing: 6) {
+                            HStack(spacing: 6) {
+                                Text("Default Description / Notes").font(.caption).foregroundStyle(.secondary)
+                                Spacer()
+                                RichFormattingToolbarButtons(controller: richController)
+                            }
+
+                            ScrollView {
+                                InlineRichTextEditor(
+                                    markup: binding(\.notes),
+                                    placeholder: "Description / bullet points...",
+                                    fontFamily: "",
+                                    fontSize: 12,
+                                    textColor: .labelColor,
+                                    isEditable: true,
+                                    minHeight: 108,
+                                    controller: richController
+                                )
+                                .padding(6)
+                            }
+                            .frame(height: 120)
+                            .background(Color(nsColor: .textBackgroundColor), in: RoundedRectangle(cornerRadius: 6))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 6)
+                                    .strokeBorder(Color.secondary.opacity(0.25), lineWidth: 1)
+                            )
                         }
                     }
                     Spacer()

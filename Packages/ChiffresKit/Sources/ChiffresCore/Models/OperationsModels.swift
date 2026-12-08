@@ -5,33 +5,154 @@ import GRDB
 
 public struct RecurringItemDraft: Codable, Hashable, Sendable, Identifiable {
     public var id: String
+    public var parentItemId: String?
     public var kind: LineItemKind
     public var title: String
     public var notes: String
     public var quantity: String
     public var unit: String
     public var unitPrice: String
+    public var percentage: String
+    public var percentageMode: DynamicPercentageMode
+    public var percentageScope: DynamicPercentageScope
 
     public init(
         id: String = UUID().uuidString,
+        parentItemId: String? = nil,
         kind: LineItemKind = .cost,
         title: String = "",
         notes: String = "",
         quantity: Decimal = 1,
         unit: String = "",
-        unitPrice: Decimal = 0
+        unitPrice: Decimal = 0,
+        percentage: Decimal = 0,
+        percentageMode: DynamicPercentageMode = .subtract,
+        percentageScope: DynamicPercentageScope = .precedingSection
     ) {
         self.id = id
+        self.parentItemId = parentItemId
         self.kind = kind
         self.title = title
         self.notes = notes
         self.quantity = quantity.exactString
         self.unit = unit
         self.unitPrice = unitPrice.exactString
+        self.percentage = percentage.exactString
+        self.percentageMode = percentageMode
+        self.percentageScope = percentageScope
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case id, parentItemId, kind, title, notes, quantity, unit, unitPrice
+        case percentage, percentageMode, percentageScope
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.id = try c.decode(String.self, forKey: .id)
+        self.parentItemId = try c.decodeIfPresent(String.self, forKey: .parentItemId)
+        self.kind = try c.decodeIfPresent(LineItemKind.self, forKey: .kind) ?? .cost
+        self.title = try c.decodeIfPresent(String.self, forKey: .title) ?? ""
+        self.notes = try c.decodeIfPresent(String.self, forKey: .notes) ?? ""
+        self.quantity = try c.decodeIfPresent(String.self, forKey: .quantity) ?? "1"
+        self.unit = try c.decodeIfPresent(String.self, forKey: .unit) ?? ""
+        self.unitPrice = try c.decodeIfPresent(String.self, forKey: .unitPrice) ?? "0"
+        self.percentage = try c.decodeIfPresent(String.self, forKey: .percentage) ?? "0"
+        self.percentageMode = try c.decodeIfPresent(DynamicPercentageMode.self, forKey: .percentageMode) ?? .subtract
+        self.percentageScope = try c.decodeIfPresent(DynamicPercentageScope.self, forKey: .percentageScope) ?? .precedingSection
     }
 
     public var quantityDecimal: Decimal { Decimal.parse(quantity) }
     public var unitPriceDecimal: Decimal { Decimal.parse(unitPrice) }
+    public var percentageDecimal: Decimal { Decimal.parse(percentage) }
+
+    public static func toDocumentItems(
+        _ drafts: [RecurringItemDraft],
+        documentId: String,
+        yearReplacement: String? = nil,
+        freshIds: Bool = false
+    ) -> [DocumentItem] {
+        var idMap: [String: String] = [:]
+        if freshIds {
+            for d in drafts { idMap[d.id] = UUID().uuidString }
+        }
+
+        var topSort = 0
+        var childSorts: [String: Int] = [:]
+
+        return drafts.map { draft in
+            let itemId = freshIds ? (idMap[draft.id] ?? UUID().uuidString) : draft.id
+            let parentId = draft.parentItemId.map { pid in
+                freshIds ? (idMap[pid] ?? pid) : pid
+            }
+            let sortOrder: Int
+            if let pid = parentId {
+                let cur = childSorts[pid] ?? 0
+                childSorts[pid] = cur + 1
+                sortOrder = cur
+            } else {
+                sortOrder = topSort
+                topSort += 1
+            }
+
+            let rawTitle = yearReplacement.map { draft.title.replacingOccurrences(of: "{YYYY}", with: $0) } ?? draft.title
+            let normalizedNotes = InlineMarkup.normalize(draft.notes)
+            let rawNotes = yearReplacement.map { normalizedNotes.replacingOccurrences(of: "{YYYY}", with: $0) } ?? normalizedNotes
+            let dur: Int? = (draft.kind == .cost && draft.unit == "h")
+                ? Int((draft.quantityDecimal.doubleValue * 3600.0).rounded())
+                : nil
+
+            return DocumentItem(
+                id: itemId,
+                documentId: documentId,
+                parentItemId: parentId,
+                sortOrder: sortOrder,
+                kind: draft.kind,
+                title: rawTitle,
+                notes: rawNotes,
+                quantity: draft.quantityDecimal,
+                unit: draft.unit,
+                durationSeconds: dur,
+                unitPrice: draft.unitPriceDecimal,
+                percentage: draft.percentageDecimal,
+                percentageMode: draft.percentageMode,
+                percentageScope: draft.percentageScope
+            )
+        }
+    }
+
+    public static func fromDocumentItems(
+        _ items: [DocumentItem],
+        templatizeYear yearStr: String? = nil
+    ) -> [RecurringItemDraft] {
+        let parents = items.filter { $0.parentItemId == nil }.sorted { $0.sortOrder < $1.sortOrder }
+        var ordered: [DocumentItem] = []
+        for p in parents {
+            ordered.append(p)
+            ordered.append(contentsOf: items.filter { $0.parentItemId == p.id }.sorted { $0.sortOrder < $1.sortOrder })
+        }
+
+        func transform(_ s: String) -> String {
+            guard let yearStr, !s.isEmpty else { return s }
+            return s.replacingOccurrences(of: yearStr, with: "{YYYY}")
+        }
+
+        return ordered.map { item in
+            RecurringItemDraft(
+                id: item.id,
+                parentItemId: item.parentItemId,
+                kind: item.kind,
+                title: transform(item.title),
+                notes: InlineMarkup.normalize(transform(item.notes)),
+                quantity: item.quantityDecimal,
+                unit: item.unit,
+                unitPrice: item.unitPriceDecimal,
+                percentage: item.percentageDecimal,
+                percentageMode: item.percentageMode,
+                percentageScope: item.percentageScope
+            )
+        }
+    }
 }
 
 public struct RecurringTemplate: Codable, Hashable, Sendable, Identifiable, FetchableRecord, PersistableRecord {
@@ -112,10 +233,11 @@ public struct RecurringTemplate: Codable, Hashable, Sendable, Identifiable, Fetc
     }
 
     public var estimatedTotal: Decimal {
-        items.reduce(Decimal.zero) { acc, item in
-            guard item.kind == .cost else { return acc }
-            return acc + (item.quantityDecimal * item.unitPriceDecimal).rounded(scale: 2)
-        }
+        let docItems = RecurringItemDraft.toDocumentItems(items, documentId: id)
+        return PricingEngine.calculate(
+            items: docItems,
+            roundToFiveCentimes: PricingEngine.shouldRoundToFiveCentimes(currencyCode: currencyCode)
+        ).grandTotal
     }
 }
 

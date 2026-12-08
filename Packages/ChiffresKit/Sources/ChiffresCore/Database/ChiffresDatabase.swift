@@ -646,6 +646,69 @@ public final class ChiffresDatabase: Sendable {
             """)
         }
 
+        migrator.registerMigration("v10_normalize_item_rich_html") { db in
+            let itemRows = try Row.fetchAll(
+                db,
+                sql: "SELECT id, notes FROM document_items WHERE notes LIKE '%<%' OR notes LIKE '%&%'"
+            )
+            for row in itemRows {
+                let id: String = row["id"]
+                let raw: String = row["notes"]
+                let clean = InlineMarkup.normalize(raw)
+                if clean != raw {
+                    try db.execute(
+                        sql: "UPDATE document_items SET notes = ? WHERE id = ?",
+                        arguments: [clean, id]
+                    )
+                }
+            }
+
+            let catalogRows = try Row.fetchAll(
+                db,
+                sql: "SELECT id, notes FROM catalog_items WHERE notes LIKE '%<%' OR notes LIKE '%&%'"
+            )
+            for row in catalogRows {
+                let id: String = row["id"]
+                let raw: String = row["notes"]
+                let clean = InlineMarkup.normalize(raw)
+                if clean != raw {
+                    try db.execute(
+                        sql: "UPDATE catalog_items SET notes = ? WHERE id = ?",
+                        arguments: [clean, id]
+                    )
+                }
+            }
+        }
+
+        migrator.registerMigration("v11_normalize_recurring_item_html") { db in
+            let rows = try Row.fetchAll(db, sql: "SELECT id, itemsJson FROM recurring_templates")
+            let decoder = JSONDecoder()
+            let encoder = JSONEncoder()
+            for row in rows {
+                let id: String = row["id"]
+                let rawJson: String = row["itemsJson"]
+                guard let data = rawJson.data(using: .utf8),
+                      var drafts = try? decoder.decode([RecurringItemDraft].self, from: data)
+                else { continue }
+                var changed = false
+                for idx in drafts.indices {
+                    let clean = InlineMarkup.normalize(drafts[idx].notes)
+                    if clean != drafts[idx].notes {
+                        drafts[idx].notes = clean
+                        changed = true
+                    }
+                }
+                if changed,
+                   let updatedData = try? encoder.encode(drafts),
+                   let updatedJson = String(data: updatedData, encoding: .utf8) {
+                    try db.execute(
+                        sql: "UPDATE recurring_templates SET itemsJson = ? WHERE id = ?",
+                        arguments: [updatedJson, id]
+                    )
+                }
+            }
+        }
+
         return migrator
     }
 }

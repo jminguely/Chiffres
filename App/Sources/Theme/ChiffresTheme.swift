@@ -62,6 +62,13 @@ enum ChiffresTheme {
         dark: NSColor(srgbRed: 0.157, green: 0.157, blue: 0.188, alpha: 1)   // #282830
     )
 
+    /// Neutral monochrome control tint so Dark Mode Pickers/Switches keep crisp white text
+    /// instead of flipping to dark-on-dark when tinted with bright `inkPrimary`.
+    static let controlTint = Color(
+        light: NSColor(srgbRed: 0.173, green: 0.176, blue: 0.200, alpha: 1), // #2C2D33
+        dark: NSColor(srgbRed: 0.369, green: 0.376, blue: 0.424, alpha: 1)   // #5E606C
+    )
+
     /// Crisp Swiss hairline border and divider.
     static let hairline = Color(
         light: NSColor(srgbRed: 0.886, green: 0.886, blue: 0.906, alpha: 1), // #E2E2E7

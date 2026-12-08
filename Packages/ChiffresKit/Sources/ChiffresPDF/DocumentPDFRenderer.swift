@@ -93,8 +93,8 @@ public enum DocumentPDFRenderer {
 
         let regularFont = makeFont(family: layout.fontFamily, size: CGFloat(layout.baseFontSizePt), bold: false)
         let boldFont = makeFont(family: layout.fontFamily, size: CGFloat(layout.baseFontSizePt), bold: true)
-        let notesFont = makeFont(family: layout.fontFamily, size: CGFloat(layout.notesFontSizePt), bold: false)
-        let notesBoldFont = makeFont(family: layout.fontFamily, size: CGFloat(layout.notesFontSizePt), bold: true)
+        let notesFamily = layout.fontFamily
+        let notesSize = CGFloat(layout.notesFontSizePt)
         let smallFont = makeFont(family: layout.fontFamily, size: CGFloat(layout.smallFontSizePt), bold: false)
 
         // Column X & Width geometry
@@ -231,9 +231,9 @@ public enum DocumentPDFRenderer {
 
             case .note:
                 let noteBody = [line.item.title, line.item.notes].filter { !$0.isEmpty }.joined(separator: "\n")
-                let h = measureRichText(noteBody, font: notesFont, boldFont: notesBoldFont, width: descW, lineSpacing: 2) + 12
+                let h = measureRichText(noteBody, family: notesFamily, size: notesSize, width: descW, lineSpacing: 2) + 12
                 if cursorY + h > maxContentBottomY { breakToNextPage() }
-                cursorY += drawRichText(noteBody, font: notesFont, boldFont: notesBoldFont, color: mutedColor, x: descX, topY: cursorY, width: descW, lineSpacing: 2, in: ctx, pageH: pageH) + 12
+                cursorY += drawRichText(noteBody, family: notesFamily, size: notesSize, color: mutedColor, x: descX, topY: cursorY, width: descW, lineSpacing: 2, in: ctx, pageH: pageH) + 12
 
             case .subtotal:
                 let label = line.item.title.isEmpty ? strings.subtotalLabel : line.item.title
@@ -248,14 +248,14 @@ public enum DocumentPDFRenderer {
 
             case .dynamicCost:
                 let titleH = measureMultiline(line.item.title, font: boldFont, width: descW, lineSpacing: 2)
-                let notesH = line.item.notes.isEmpty ? 0 : measureMultiline(line.item.notes, font: notesFont, width: descW, lineSpacing: 2) + 2
+                let notesH = line.item.notes.isEmpty ? 0 : measureRichText(line.item.notes, family: notesFamily, size: notesSize, width: descW, lineSpacing: 2) + 2
                 let blockH = titleH + notesH + 16
                 if cursorY + blockH > maxContentBottomY { breakToNextPage() }
                 let tDrawn = drawMultiline(line.item.title, font: boldFont, color: textColor, x: descX, topY: cursorY, width: descW, lineSpacing: 2, in: ctx, pageH: pageH)
                 _ = drawSingleLine(SwissFormat.amount(line.amount), font: regularFont, color: textColor, x: priceX, topY: cursorY, width: priceW, align: .right, in: ctx, pageH: pageH)
                 cursorY += tDrawn
                 if !line.item.notes.isEmpty {
-                    cursorY += 2 + drawMultiline(line.item.notes, font: notesFont, color: textColor, x: descX, topY: cursorY + 2, width: descW, lineSpacing: 2, in: ctx, pageH: pageH)
+                    cursorY += 2 + drawRichText(line.item.notes, family: notesFamily, size: notesSize, color: textColor, x: descX, topY: cursorY + 2, width: descW, lineSpacing: 2, in: ctx, pageH: pageH)
                 }
                 cursorY += 16
 
@@ -281,7 +281,7 @@ public enum DocumentPDFRenderer {
                 }
 
                 let titleH = titleText.isEmpty ? 0 : measureMultiline(titleText, font: boldFont, width: descW, lineSpacing: 2)
-                let notesH = bodyNotes.isEmpty ? 0 : measureRichText(bodyNotes, font: notesFont, boldFont: notesBoldFont, width: descW, lineSpacing: 2) + (titleH > 0 ? 2 : 0)
+                let notesH = bodyNotes.isEmpty ? 0 : measureRichText(bodyNotes, family: notesFamily, size: notesSize, width: descW, lineSpacing: 2) + (titleH > 0 ? 2 : 0)
                 let rowH = max(titleH + notesH, 14) + 16
 
                 if cursorY + rowH > maxContentBottomY { breakToNextPage() }
@@ -302,7 +302,7 @@ public enum DocumentPDFRenderer {
                 }
                 if !bodyNotes.isEmpty {
                     if !titleText.isEmpty { yOffset += 2 }
-                    yOffset += drawRichText(bodyNotes, font: notesFont, boldFont: notesBoldFont, color: textColor, x: descX, topY: yOffset, width: descW, lineSpacing: 2, in: ctx, pageH: pageH)
+                    yOffset += drawRichText(bodyNotes, family: notesFamily, size: notesSize, color: textColor, x: descX, topY: yOffset, width: descW, lineSpacing: 2, in: ctx, pageH: pageH)
                 }
                 cursorY = max(yOffset, rowTop + 14) + 16
             }
@@ -784,55 +784,21 @@ public enum DocumentPDFRenderer {
         return h
     }
 
-    /// Builds an NSAttributedString supporting lightweight inline GrandTotal markup (`<br>`, `<b>...</b>`, `<strong>...</strong>`).
+    /// Builds an NSAttributedString supporting clean inline markup (`<b>`, `<i>`, `<u>`, `<br>`, `\n`).
     private static func buildRichAttributedString(
         _ raw: String,
-        font: PlatformFont,
-        boldFont: PlatformFont,
+        family: String,
+        size: CGFloat,
         color: PlatformColor,
         lineSpacing: CGFloat
     ) -> NSAttributedString {
-        // Normalize `<br>` / `<br/>` tags cleanly without doubling existing newlines
-        var text = raw
-            .replacingOccurrences(of: "<br\\s*/?>\\r?\\n", with: "\n", options: [.regularExpression, .caseInsensitive])
-            .replacingOccurrences(of: "<br\\s*/?>", with: "\n", options: [.regularExpression, .caseInsensitive])
-            .replacingOccurrences(of: "<strong>", with: "<b>", options: .caseInsensitive)
-            .replacingOccurrences(of: "</strong>", with: "</b>", options: .caseInsensitive)
-            .replacingOccurrences(of: "&amp;", with: "&")
-            .replacingOccurrences(of: "&nbsp;", with: " ")
-
-        // Strip any stray unsupported HTML tags except <b> / </b>
-        text = text.replacingOccurrences(of: "<(?!/?b>)[^>]+>", with: "", options: [.regularExpression, .caseInsensitive])
-
-        let pStyle = NSMutableParagraphStyle()
-        pStyle.lineSpacing = lineSpacing
-        let regularAttrs: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: color, .paragraphStyle: pStyle]
-        let boldAttrs: [NSAttributedString.Key: Any] = [.font: boldFont, .foregroundColor: color, .paragraphStyle: pStyle]
-
-        let result = NSMutableAttributedString()
-        let parts = text.components(separatedBy: "<b>")
-        for (idx, part) in parts.enumerated() {
-            if idx == 0 {
-                if !part.isEmpty { result.append(NSAttributedString(string: part, attributes: regularAttrs)) }
-            } else {
-                let splitClose = part.components(separatedBy: "</b>")
-                if splitClose.count >= 2 {
-                    result.append(NSAttributedString(string: splitClose[0], attributes: boldAttrs))
-                    let remainder = splitClose.dropFirst().joined(separator: "")
-                    if !remainder.isEmpty {
-                        result.append(NSAttributedString(string: remainder, attributes: regularAttrs))
-                    }
-                } else {
-                    result.append(NSAttributedString(string: part, attributes: boldAttrs))
-                }
-            }
-        }
-        return result
+        CanvasPDFEngine.inlineMarkupAttributedString(raw, family: family, size: size, color: color, lineSpacing: lineSpacing)
     }
 
-    private static func measureRichText(_ text: String, font: PlatformFont, boldFont: PlatformFont, width: CGFloat, lineSpacing: CGFloat) -> CGFloat {
+    private static func measureRichText(_ text: String, family: String, size: CGFloat, width: CGFloat, lineSpacing: CGFloat) -> CGFloat {
         guard !text.isEmpty else { return 0 }
-        let astr = buildRichAttributedString(text, font: font, boldFont: boldFont, color: .black, lineSpacing: lineSpacing)
+        let astr = buildRichAttributedString(text, family: family, size: size, color: .black, lineSpacing: lineSpacing)
+        guard astr.length > 0 else { return 0 }
         let fs = CTFramesetterCreateWithAttributedString(astr)
         let fit = CTFramesetterSuggestFrameSizeWithConstraints(fs, CFRange(location: 0, length: astr.length), nil, CGSize(width: max(width, 1), height: 4000), nil)
         return ceil(fit.height)
@@ -841,8 +807,8 @@ public enum DocumentPDFRenderer {
     @discardableResult
     private static func drawRichText(
         _ text: String,
-        font: PlatformFont,
-        boldFont: PlatformFont,
+        family: String,
+        size: CGFloat,
         color: PlatformColor,
         x: CGFloat,
         topY: CGFloat,
@@ -852,7 +818,8 @@ public enum DocumentPDFRenderer {
         pageH: CGFloat
     ) -> CGFloat {
         guard !text.isEmpty else { return 0 }
-        let astr = buildRichAttributedString(text, font: font, boldFont: boldFont, color: color, lineSpacing: lineSpacing)
+        let astr = buildRichAttributedString(text, family: family, size: size, color: color, lineSpacing: lineSpacing)
+        guard astr.length > 0 else { return 0 }
         let fs = CTFramesetterCreateWithAttributedString(astr)
         let fit = CTFramesetterSuggestFrameSizeWithConstraints(fs, CFRange(location: 0, length: astr.length), nil, CGSize(width: max(width, 1), height: 4000), nil)
         let h = ceil(fit.height)

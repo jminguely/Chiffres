@@ -154,8 +154,8 @@ enum DocumentCanvasRenderer {
 
             let bodyFont = CanvasPDFEngine.resolvedFont(typography: tBlock.typography, canvas: canvas)
             let boldFont = CanvasPDFEngine.resolvedFont(typography: tBlock.typography, canvas: canvas, overrideWeight: .bold)
-            let notesFont = CanvasPDFEngine.resolvedFont(typography: tBlock.typography, canvas: canvas, overrideSizePt: tCfg.notesFontSizePt, overrideWeight: .regular)
-            let notesBoldFont = CanvasPDFEngine.resolvedFont(typography: tBlock.typography, canvas: canvas, overrideSizePt: tCfg.notesFontSizePt, overrideWeight: .bold)
+            let notesFamily = tBlock.typography.fontFamily ?? canvas.defaultFontFamily
+            let notesSize = CGFloat(tCfg.notesFontSizePt)
             let textColor = CanvasPDFEngine.resolvedTextColor(typography: tBlock.typography, canvas: canvas, opacity: tBlock.boxStyle.opacity)
             let mutedColor = PlatformGraphics.color(hex: canvas.defaultMutedColorHex)
             let ruleColor = PlatformGraphics.color(hex: canvas.defaultRuleColorHex).cgColor
@@ -257,9 +257,9 @@ enum DocumentCanvasRenderer {
 
                 case .note:
                     let body = [line.item.title, line.item.notes].filter { !$0.isEmpty }.joined(separator: "\n")
-                    let h = measureText(body, font: notesFont, width: descW) + 12
+                    let h = measureRich(body, family: notesFamily, size: notesSize, width: descW) + 12
                     if cursorY + h > maxBottomY { breakPageForTable() }
-                    cursorY += drawRich(body, font: notesFont, boldFont: notesBoldFont, color: mutedColor, x: descX, topY: cursorY, width: descW, in: ctx, pageH: pageH) + 12
+                    cursorY += drawRich(body, family: notesFamily, size: notesSize, color: mutedColor, x: descX, topY: cursorY, width: descW, in: ctx, pageH: pageH) + 12
 
                 case .subtotal:
                     let label = line.item.title.isEmpty ? strings.subtotalLabel : line.item.title
@@ -273,14 +273,14 @@ enum DocumentCanvasRenderer {
 
                 case .dynamicCost:
                     let titleH = measureText(line.item.title, font: boldFont, width: descW)
-                    let notesH = line.item.notes.isEmpty ? 0 : measureText(line.item.notes, font: notesFont, width: descW) + 2
+                    let notesH = line.item.notes.isEmpty ? 0 : measureRich(line.item.notes, family: notesFamily, size: notesSize, width: descW) + 2
                     let blockH = titleH + notesH + itemGap
                     if cursorY + blockH > maxBottomY { breakPageForTable() }
                     let drawn = drawMultiline(line.item.title, font: boldFont, color: textColor, x: descX, topY: cursorY, width: descW, in: ctx, pageH: pageH)
                     _ = drawLine(SwissFormat.amount(line.amount), font: bodyFont, color: textColor, x: priceX, topY: cursorY, width: priceW, align: .right, in: ctx, pageH: pageH)
                     cursorY += drawn
                     if !line.item.notes.isEmpty {
-                        cursorY += 2 + drawMultiline(line.item.notes, font: notesFont, color: textColor, x: descX, topY: cursorY + 2, width: descW, in: ctx, pageH: pageH)
+                        cursorY += 2 + drawRich(line.item.notes, family: notesFamily, size: notesSize, color: textColor, x: descX, topY: cursorY + 2, width: descW, in: ctx, pageH: pageH)
                     }
                     cursorY += itemGap
 
@@ -303,7 +303,7 @@ enum DocumentCanvasRenderer {
                     }
 
                     let titleH = titleText.isEmpty ? 0 : measureText(titleText, font: boldFont, width: descW)
-                    let notesH = bodyNotes.isEmpty ? 0 : measureText(bodyNotes, font: notesFont, width: descW) + (titleH > 0 ? 2 : 0)
+                    let notesH = bodyNotes.isEmpty ? 0 : measureRich(bodyNotes, family: notesFamily, size: notesSize, width: descW) + (titleH > 0 ? 2 : 0)
                     let contentH = max(titleH + notesH, 14)
                     let rowH = contentH + itemGap
 
@@ -332,7 +332,7 @@ enum DocumentCanvasRenderer {
                     }
                     if !bodyNotes.isEmpty {
                         if !titleText.isEmpty { yOffset += 2 }
-                        yOffset += drawRich(bodyNotes, font: notesFont, boldFont: notesBoldFont, color: textColor, x: descX, topY: yOffset, width: descW, in: ctx, pageH: pageH)
+                        yOffset += drawRich(bodyNotes, family: notesFamily, size: notesSize, color: textColor, x: descX, topY: yOffset, width: descW, in: ctx, pageH: pageH)
                     }
                     cursorY = max(yOffset, rowTop + 14) + itemGap
                     if tCfg.showRowSeparators {
@@ -905,24 +905,20 @@ enum DocumentCanvasRenderer {
         return h
     }
 
-    private static func drawRich(_ text: String, font: PlatformFont, boldFont: PlatformFont, color: PlatformColor, x: CGFloat, topY: CGFloat, width: CGFloat, in ctx: CGContext, pageH: CGFloat) -> CGFloat {
-        let pStyle = NSMutableParagraphStyle()
-        pStyle.lineSpacing = 2
-        let result = NSMutableAttributedString()
-        let parts = text.components(separatedBy: "<b>")
-        for (idx, part) in parts.enumerated() {
-            if idx == 0 {
-                result.append(NSAttributedString(string: part, attributes: [.font: font, .foregroundColor: color, .paragraphStyle: pStyle]))
-            } else {
-                let sub = part.components(separatedBy: "</b>")
-                if let boldPart = sub.first {
-                    result.append(NSAttributedString(string: boldPart, attributes: [.font: boldFont, .foregroundColor: color, .paragraphStyle: pStyle]))
-                }
-                if sub.count > 1 {
-                    result.append(NSAttributedString(string: sub.dropFirst().joined(separator: "</b>"), attributes: [.font: font, .foregroundColor: color, .paragraphStyle: pStyle]))
-                }
-            }
-        }
+    private static func measureRich(_ text: String, family: String, size: CGFloat, width: CGFloat) -> CGFloat {
+        guard !text.isEmpty else { return 0 }
+        let attr = CanvasPDFEngine.inlineMarkupAttributedString(text, family: family, size: size, color: .black, lineSpacing: 2)
+        guard attr.length > 0 else { return 0 }
+        let fs = CTFramesetterCreateWithAttributedString(attr)
+        let fit = CTFramesetterSuggestFrameSizeWithConstraints(fs, CFRange(location: 0, length: attr.length), nil, CGSize(width: max(width, 1), height: 4000), nil)
+        return ceil(fit.height)
+    }
+
+    @discardableResult
+    private static func drawRich(_ text: String, family: String, size: CGFloat, color: PlatformColor, x: CGFloat, topY: CGFloat, width: CGFloat, in ctx: CGContext, pageH: CGFloat) -> CGFloat {
+        guard !text.isEmpty else { return 0 }
+        let result = CanvasPDFEngine.inlineMarkupAttributedString(text, family: family, size: size, color: color, lineSpacing: 2)
+        guard result.length > 0 else { return 0 }
         let fs = CTFramesetterCreateWithAttributedString(result)
         let fit = CTFramesetterSuggestFrameSizeWithConstraints(fs, CFRange(location: 0, length: result.length), nil, CGSize(width: max(width, 1), height: 4000), nil)
         let h = ceil(fit.height)

@@ -488,6 +488,46 @@ enum CanvasPDFEngine {
         return ceil(suggested.height)
     }
 
+    /// Builds an attributed string from lightweight inline HTML (`<b>`, `<i>`, `<u>`, `\n`)
+    /// for line item and catalog descriptions.
+    internal static func inlineMarkupAttributedString(
+        _ raw: String,
+        family: String,
+        size: CGFloat,
+        color: PlatformColor,
+        lineSpacing: CGFloat = 2
+    ) -> NSAttributedString {
+        let runs = InlineMarkup.parse(raw)
+        let pStyle = NSMutableParagraphStyle()
+        pStyle.lineSpacing = lineSpacing
+
+        let regularFont = PlatformGraphics.font(family: family, size: size, weight: .regular, italic: false)
+        let boldFont = PlatformGraphics.font(family: family, size: size, weight: .bold, italic: false)
+        let italicFont = PlatformGraphics.font(family: family, size: size, weight: .regular, italic: true)
+        let boldItalicFont = PlatformGraphics.font(family: family, size: size, weight: .bold, italic: true)
+
+        let result = NSMutableAttributedString()
+        for run in runs {
+            let font: PlatformFont
+            switch (run.isBold, run.isItalic) {
+            case (false, false): font = regularFont
+            case (true, false): font = boldFont
+            case (false, true): font = italicFont
+            case (true, true): font = boldItalicFont
+            }
+            var attrs: [NSAttributedString.Key: Any] = [
+                .font: font,
+                .foregroundColor: color,
+                .paragraphStyle: pStyle
+            ]
+            if run.isUnderline {
+                attrs[.underlineStyle] = NSUnderlineStyle.single.rawValue
+            }
+            result.append(NSAttributedString(string: run.text, attributes: attrs))
+        }
+        return result
+    }
+
     // MARK: - Dynamic Variables
 
     static func resolveVariables(_ template: String, tokens: [String: String]) -> String {

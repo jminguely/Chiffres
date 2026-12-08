@@ -88,6 +88,7 @@ struct DocumentEditorView: View {
     @State private var lastSavedItems: [DocumentItem] = []
     @State private var isAutoSaving: Bool = false
     @State private var autoSaveTask: Task<Void, Never>? = nil
+    @State private var richController = RichFormattingController()
 
     enum BottomTab: String, CaseIterable, Identifiable {
         case none = "Hide"
@@ -226,6 +227,10 @@ struct DocumentEditorView: View {
                         .disabled(copiedLineCount == 0)
                         .keyboardShortcut("v", modifiers: [.command, .shift])
                         .help("Paste copied line(s) from another document (⇧⌘V)")
+
+                        Divider().frame(height: 14)
+
+                        RichFormattingToolbarButtons(controller: richController)
                     } else {
                         Label("Locked Document", systemImage: "lock.fill")
                             .font(.caption.weight(.medium))
@@ -294,7 +299,8 @@ struct DocumentEditorView: View {
                     onUnlockRequested: { showUnlockAlert = true },
                     copiedLineCount: copiedLineCount,
                     onCopyLine: { copyLine($0) },
-                    onPasteLines: { pasteCopiedLines() }
+                    onPasteLines: { pasteCopiedLines() },
+                    richController: richController
                 )
             }
         } else {

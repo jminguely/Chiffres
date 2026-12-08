@@ -1043,18 +1043,12 @@ public final class ChiffresStore: Sendable {
                 language: tpl.language
             )
 
-            let items: [DocumentItem] = tpl.items.enumerated().map { idx, draft in
-                DocumentItem(
-                    documentId: doc.id,
-                    sortOrder: idx,
-                    kind: draft.kind,
-                    title: draft.title.replacingOccurrences(of: "{YYYY}", with: yearStr),
-                    notes: draft.notes.replacingOccurrences(of: "{YYYY}", with: yearStr),
-                    quantity: draft.quantityDecimal,
-                    unit: draft.unit,
-                    unitPrice: draft.unitPriceDecimal
-                )
-            }
+            let items = RecurringItemDraft.toDocumentItems(
+                tpl.items,
+                documentId: doc.id,
+                yearReplacement: yearStr,
+                freshIds: true
+            )
 
             let calc = PricingEngine.calculate(
                 items: items,
@@ -1063,12 +1057,14 @@ public final class ChiffresStore: Sendable {
                 roundToFiveCentimes: PricingEngine.shouldRoundToFiveCentimes(currencyCode: doc.currencyCode)
             )
             doc.cachedSubtotal = calc.subtotalBeforeDocDiscount.exactString
+            doc.cachedTax = calc.vatAmount.exactString
             doc.cachedTotal = calc.grandTotal.exactString
             doc.cachedBalance = calc.grandTotal.exactString
 
             try Self.sanitizeDocumentForeignKeys(db, doc: &doc)
             try doc.insert(db)
-            for item in items { try item.insert(db) }
+            for item in items where item.parentItemId == nil { try item.insert(db) }
+            for item in items where item.parentItemId != nil { try item.insert(db) }
 
             tpl.lastGeneratedAt = issueDate
             tpl.nextDueDate = tpl.interval.nextDate(from: tpl.nextDueDate)
@@ -1110,21 +1106,7 @@ public final class ChiffresStore: Sendable {
                 return s.replacingOccurrences(of: yearStr, with: "{YYYY}")
             }
 
-            let itemDrafts: [RecurringItemDraft] = rawItems.compactMap { item in
-                switch item.kind {
-                case .cost, .title, .note:
-                    return RecurringItemDraft(
-                        kind: item.kind,
-                        title: templatizeYear(item.title),
-                        notes: templatizeYear(item.notes),
-                        quantity: item.quantityDecimal,
-                        unit: item.unit,
-                        unitPrice: item.unitPriceDecimal
-                    )
-                case .group, .subtotal, .dynamicCost, .pageBreak:
-                    return nil
-                }
-            }
+            let itemDrafts = RecurringItemDraft.fromDocumentItems(rawItems, templatizeYear: yearStr)
 
             let cleanedTitle = doc.title.trimmingCharacters(in: .whitespacesAndNewlines)
             let templateName: String
