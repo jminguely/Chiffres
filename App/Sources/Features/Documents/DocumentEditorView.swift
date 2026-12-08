@@ -82,6 +82,12 @@ struct DocumentEditorView: View {
     @State private var unlockReason = ""
     @State private var showCatalogPicker = false
     @State private var showSettings = false
+    @State private var copiedLineCount: Int = DocumentItemClipboard.copiedLineCount
+    @State private var hasLoadedDetails: Bool = false
+    @State private var lastSavedDoc: Document?
+    @State private var lastSavedItems: [DocumentItem] = []
+    @State private var isAutoSaving: Bool = false
+    @State private var autoSaveTask: Task<Void, Never>? = nil
 
     enum BottomTab: String, CaseIterable, Identifiable {
         case none = "Hide"
@@ -160,10 +166,24 @@ struct DocumentEditorView: View {
             }
         }
         .onAppear { loadDetails() }
+        .onChange(of: doc.id) { _, _ in
+            copiedLineCount = DocumentItemClipboard.copiedLineCount
+        }
+        .onChange(of: doc) { _, _ in
+            scheduleAutoSave()
+        }
+        .onChange(of: items) { _, _ in
+            scheduleAutoSave()
+        }
         .onChange(of: viewMode) { _, newMode in
-            if newMode == .pdf { refreshPreview() }
+            copiedLineCount = DocumentItemClipboard.copiedLineCount
+            if newMode == .pdf {
+                flushAutoSave()
+                refreshPreview()
+            }
         }
         .onChange(of: preferFrozenPreview) { _, _ in refreshPreview() }
+        .onDisappear { flushAutoSave() }
         .sheet(isPresented: $showPaymentSheet) { paymentSheet }
         .sheet(isPresented: $showConvertSheet) { convertEstimateSheet }
         .sheet(isPresented: $showCatalogPicker) { catalogPickerSheet }
@@ -197,10 +217,26 @@ struct DocumentEditorView: View {
                             Label("Catalog", systemImage: "books.vertical").font(.caption)
                         }
                         .buttonStyle(.chiffresGhost)
+
+                        Button { pasteCopiedLines() } label: {
+                            Label(copiedLineCount > 1 ? "Paste (\(copiedLineCount))" : "Paste", systemImage: "doc.on.clipboard")
+                                .font(.caption)
+                        }
+                        .buttonStyle(.chiffresGhost)
+                        .disabled(copiedLineCount == 0)
+                        .keyboardShortcut("v", modifiers: [.command, .shift])
+                        .help("Paste copied line(s) from another document (⇧⌘V)")
                     } else {
                         Label("Locked Document", systemImage: "lock.fill")
                             .font(.caption.weight(.medium))
                             .foregroundStyle(ChiffresTheme.inkSecondary)
+
+                        Button { copyAllLines() } label: {
+                            Label("Copy All Lines", systemImage: "doc.on.doc").font(.caption)
+                        }
+                        .buttonStyle(.chiffresGhost)
+                        .disabled(calculation.topLevelLines.isEmpty)
+                        .help("Copy all lines from this locked document to paste into a draft")
                     }
 
                     Spacer()
@@ -255,7 +291,10 @@ struct DocumentEditorView: View {
                     onMoveTopLevelItem: { id, delta in moveTopLevelItem(id: id, delta: delta) },
                     onRemoveItem: { id in removeItem(id: id) },
                     onOpenCatalog: { showCatalogPicker = true },
-                    onUnlockRequested: { showUnlockAlert = true }
+                    onUnlockRequested: { showUnlockAlert = true },
+                    copiedLineCount: copiedLineCount,
+                    onCopyLine: { copyLine($0) },
+                    onPasteLines: { pasteCopiedLines() }
                 )
             }
         } else {
@@ -532,10 +571,25 @@ struct DocumentEditorView: View {
             Spacer()
 
             if !doc.isLocked {
-                Button("Save") { saveAll() }
-                    .buttonStyle(.chiffresSecondaryCompact)
-                    .fixedSize()
+                HStack(spacing: 4) {
+                    Circle()
+                        .fill(isAutoSaving ? ChiffresTheme.warning : ChiffresTheme.positive)
+                        .frame(width: 5.5, height: 5.5)
+                    Text(isAutoSaving ? "Saving…" : "Saved")
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(ChiffresTheme.inkSecondary)
+                }
+                .padding(.horizontal, 8)
+                .padding(.vertical, 4)
+                .background(ChiffresTheme.surfaceSubtle, in: Capsule())
+                .fixedSize()
+                .help("Changes are saved automatically (⌘S to save immediately)")
+
+                Button("") { saveAll(showToast: true) }
                     .keyboardShortcut("s", modifiers: .command)
+                    .frame(width: 0, height: 0)
+                    .opacity(0)
+                    .accessibilityHidden(true)
             }
 
             if doc.status == .draft {
@@ -565,6 +619,8 @@ struct DocumentEditorView: View {
                         Button("Make Recurring") { makeRecurring() }
                             .disabled(doc.clientId == nil)
                     }
+                    Button("Copy All Lines") { copyAllLines() }
+                        .disabled(calculation.topLevelLines.isEmpty)
                     Button("Duplicate as New Draft") { duplicateAsDraft() }
                     Button("Remove Estimate", role: .destructive) { deleteThisDocument() }
                 }
@@ -576,6 +632,7 @@ struct DocumentEditorView: View {
                 .fixedSize()
 
                 Button {
+                    flushAutoSave()
                     convertFull = true
                     convertPercentText = "50"
                     convertLabel = ""
@@ -611,6 +668,8 @@ struct DocumentEditorView: View {
                         Button("Make Recurring") { makeRecurring() }
                             .disabled(doc.clientId == nil)
                     }
+                    Button("Copy All Lines") { copyAllLines() }
+                        .disabled(calculation.topLevelLines.isEmpty)
                     Button("Duplicate as New Draft") { duplicateAsDraft() }
                     Button("Delete Document", role: .destructive) { deleteThisDocument() }
                 }
@@ -623,6 +682,7 @@ struct DocumentEditorView: View {
             }
 
             Button {
+                flushAutoSave()
                 appState.exportDocumentPDF(doc, preferFrozen: preferFrozenPreview)
             } label: {
                 Label("Export PDF", systemImage: "square.and.arrow.up")
@@ -1295,7 +1355,7 @@ struct DocumentEditorView: View {
                             unitPrice: cat.unitPriceDecimal
                         ))
                         showCatalogPicker = false
-                        saveAll()
+                        saveAll(showToast: false)
                     }
                 }
             }
@@ -1312,6 +1372,9 @@ struct DocumentEditorView: View {
     // MARK: - Logic Helpers
 
     private func loadDetails() {
+        autoSaveTask?.cancel()
+        autoSaveTask = nil
+        isAutoSaving = false
         guard let store = appState.store else { return }
         if let latest = try? store.fetchDocument(id: doc.id) { doc = latest }
         items = (try? store.fetchItems(documentId: doc.id)) ?? []
@@ -1321,6 +1384,10 @@ struct DocumentEditorView: View {
         if doc.kind == .estimate {
             derivedInvoices = (try? store.fetchDerivedInvoices(estimateId: doc.id)) ?? []
         }
+        copiedLineCount = DocumentItemClipboard.copiedLineCount
+        lastSavedDoc = doc
+        lastSavedItems = items
+        hasLoadedDetails = true
         refreshPreview()
     }
 
@@ -1332,29 +1399,73 @@ struct DocumentEditorView: View {
         }
     }
 
-    private func saveAll() {
-        guard let store = appState.store else { return }
+    private func scheduleAutoSave() {
+        guard hasLoadedDetails, !doc.isLocked else { return }
+        guard doc != lastSavedDoc || items != lastSavedItems else { return }
+        isAutoSaving = true
+        autoSaveTask?.cancel()
+        autoSaveTask = Task {
+            try? await Task.sleep(for: .milliseconds(450))
+            guard !Task.isCancelled else { return }
+            await MainActor.run {
+                saveAll(showToast: false)
+            }
+        }
+    }
+
+    private func flushAutoSave() {
+        autoSaveTask?.cancel()
+        autoSaveTask = nil
+        guard hasLoadedDetails, !doc.isLocked else {
+            isAutoSaving = false
+            return
+        }
+        if isAutoSaving || doc != lastSavedDoc || items != lastSavedItems {
+            saveAll(showToast: false)
+        }
+    }
+
+    private func saveAll(showToast: Bool = false) {
+        autoSaveTask?.cancel()
+        autoSaveTask = nil
+        guard let store = appState.store, !doc.isLocked else {
+            isAutoSaving = false
+            return
+        }
+        guard (try? store.fetchDocument(id: doc.id)) != nil else {
+            hasLoadedDetails = false
+            isAutoSaving = false
+            return
+        }
         // Sync durationSeconds for hourly items
         for i in items.indices where items[i].kind == .cost {
-            if items[i].unit == "h" {
-                items[i].durationSeconds = Int((items[i].quantityDecimal.doubleValue * 3600.0).rounded())
-            } else {
-                items[i].durationSeconds = nil
+            let expectedDuration: Int? = items[i].unit == "h"
+                ? Int((items[i].quantityDecimal.doubleValue * 3600.0).rounded())
+                : nil
+            if items[i].durationSeconds != expectedDuration {
+                items[i].durationSeconds = expectedDuration
             }
         }
         do {
-            doc = try store.saveDocument(doc, items: items)
+            let saved = try store.saveDocument(doc, items: items)
+            lastSavedDoc = saved
+            lastSavedItems = items
+            doc = saved
+            isAutoSaving = false
             appState.reloadAll()
-            refreshPreview()
-            appState.showToast("Saved \(doc.kind.displayName) \(doc.number)")
+            if viewMode == .pdf { refreshPreview() }
+            if showToast {
+                appState.showToast("Saved \(doc.kind.displayName) \(doc.number)")
+            }
         } catch {
+            isAutoSaving = false
             appState.errorAlertMessage = error.localizedDescription
         }
     }
 
     private func finalizeAndLock() {
         guard let store = appState.store else { return }
-        saveAll()
+        saveAll(showToast: false)
         let pdfBytes = appState.renderLivePDF(for: doc, customItems: items)
         do {
             doc = try store.markDocumentSent(documentId: doc.id, sentDate: Date(), pdfData: pdfBytes)
@@ -1380,6 +1491,7 @@ struct DocumentEditorView: View {
     }
 
     private func changeStatus(_ newStatus: DocumentStatus) {
+        flushAutoSave()
         guard let store = appState.store else { return }
         do {
             doc = try store.updateDocumentStatus(documentId: doc.id, status: newStatus)
@@ -1402,6 +1514,7 @@ struct DocumentEditorView: View {
     }
 
     private func duplicateAsDraft() {
+        flushAutoSave()
         guard let store = appState.store else { return }
         do {
             let copyDoc = try store.duplicateDocument(documentId: doc.id)
@@ -1416,7 +1529,7 @@ struct DocumentEditorView: View {
     private func makeRecurring() {
         guard let store = appState.store else { return }
         if !doc.isLocked {
-            saveAll()
+            saveAll(showToast: false)
         }
         do {
             let tpl = try store.createRecurringTemplate(fromDocumentId: doc.id)
@@ -1431,6 +1544,10 @@ struct DocumentEditorView: View {
     }
 
     private func deleteThisDocument() {
+        autoSaveTask?.cancel()
+        autoSaveTask = nil
+        hasLoadedDetails = false
+        isAutoSaving = false
         guard let store = appState.store else { return }
         do {
             try store.deleteDocument(id: doc.id)
@@ -1493,6 +1610,31 @@ struct DocumentEditorView: View {
 
     private func removeItem(id: String) {
         items.removeAll { $0.id == id || $0.parentItemId == id }
+    }
+
+    private func copyLine(_ line: ComputedLineItem) {
+        DocumentItemClipboard.copy(line: line)
+        copiedLineCount = DocumentItemClipboard.copiedLineCount
+        appState.showToast(line.item.kind == .group ? "Copied group to clipboard" : "Copied line to clipboard")
+    }
+
+    private func copyAllLines() {
+        let top = calculation.topLevelLines
+        guard !top.isEmpty else { return }
+        DocumentItemClipboard.copy(lines: top)
+        copiedLineCount = DocumentItemClipboard.copiedLineCount
+        appState.showToast("Copied \(top.count) line(s) to clipboard")
+    }
+
+    private func pasteCopiedLines() {
+        guard !doc.isLocked else { return }
+        let nextOrder = (items.filter { $0.parentItemId == nil }.map(\.sortOrder).max() ?? -1) + 1
+        let pasted = DocumentItemClipboard.readForDocument(targetDocumentId: doc.id, startingSortOrder: nextOrder)
+        guard !pasted.isEmpty else { return }
+        items.append(contentsOf: pasted)
+        let addedTopCount = pasted.filter { $0.parentItemId == nil }.count
+        refreshPreview()
+        appState.showToast("Pasted \(addedTopCount) line(s)")
     }
 
     private func iconFor(_ kind: LineItemKind) -> String {

@@ -24,9 +24,21 @@ enum DocumentCanvasRenderer {
         )
 
         // Pass 1: Determine exact total page count (for {page}/{pages} variables)
-        let totalPages = renderPass(context: input, canvas: canvas, calc: calc, knownTotalPages: 1, writeOutput: false).pageCount
+        let totalPages = renderPass(context: input, canvas: canvas, calc: calc, knownTotalPages: 1, writeOutput: false, headerBackdropOnly: false).pageCount
         // Pass 2: Render final vector PDF with exact page numbers
-        return renderPass(context: input, canvas: canvas, calc: calc, knownTotalPages: max(1, totalPages), writeOutput: true).data
+        return renderPass(context: input, canvas: canvas, calc: calc, knownTotalPages: max(1, totalPages), writeOutput: true, headerBackdropOnly: false).data
+    }
+
+    /// Renders Page 1's background + static header/graphic blocks only (omitting table, payment footer, and CGV annex).
+    static func renderHeaderBackdropPDFData(context input: DocumentRenderContext, canvas: LayoutCanvas) -> Data {
+        let calc = PricingEngine.calculate(
+            items: input.items,
+            documentDiscountPercent: input.document.documentDiscountPercentDecimal,
+            vatEnabled: input.document.vatEnabled,
+            vatRate: input.document.vatRateDecimal,
+            roundToFiveCentimes: PricingEngine.shouldRoundToFiveCentimes(currencyCode: input.document.currencyCode)
+        )
+        return renderPass(context: input, canvas: canvas, calc: calc, knownTotalPages: 1, writeOutput: false, headerBackdropOnly: true).data
     }
 
     private struct PassResult {
@@ -39,7 +51,8 @@ enum DocumentCanvasRenderer {
         canvas: LayoutCanvas,
         calc: DocumentCalculation,
         knownTotalPages: Int,
-        writeOutput: Bool
+        writeOutput: Bool,
+        headerBackdropOnly: Bool
     ) -> PassResult {
         let pageW = CGFloat(canvas.pageWidthPt)
         let pageH = CGFloat(canvas.pageHeightPt)
@@ -123,6 +136,12 @@ enum DocumentCanvasRenderer {
 
         // Start Page 1
         beginNewPage()
+
+        if headerBackdropOnly {
+            endCurrentPage()
+            ctx.closePDF()
+            return PassResult(data: pdfData as Data, pageCount: 1)
+        }
 
         // Render flowing Line Items Table
         var tableBottomTopY: CGFloat = tableBlock.map { mm($0.yMm) } ?? mTop

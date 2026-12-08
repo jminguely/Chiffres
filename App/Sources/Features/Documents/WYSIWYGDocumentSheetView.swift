@@ -3,6 +3,78 @@ import AppKit
 import ChiffresCore
 import ChiffresPDF
 
+struct CopiedDocumentLine: Codable {
+    let item: DocumentItem
+    let children: [DocumentItem]
+}
+
+enum DocumentItemClipboard {
+    private static let pasteboardType = NSPasteboard.PasteboardType("ch.minguely.chiffres.document-items")
+
+    static var copiedLineCount: Int {
+        guard let data = NSPasteboard.general.data(forType: pasteboardType),
+              let lines = try? JSONDecoder().decode([CopiedDocumentLine].self, from: data)
+        else { return 0 }
+        return lines.count
+    }
+
+    static var hasCopiedItems: Bool { copiedLineCount > 0 }
+
+    static func copy(line: ComputedLineItem) {
+        copy(lines: [line])
+    }
+
+    static func copy(lines: [ComputedLineItem]) {
+        let payload = lines.map { line in
+            CopiedDocumentLine(item: line.item, children: line.children.map(\.item))
+        }
+        guard !payload.isEmpty, let data = try? JSONEncoder().encode(payload) else { return }
+        let pb = NSPasteboard.general
+        pb.clearContents()
+        pb.setData(data, forType: pasteboardType)
+    }
+
+    static func readForDocument(targetDocumentId: String, startingSortOrder: Int) -> [DocumentItem] {
+        guard let data = NSPasteboard.general.data(forType: pasteboardType),
+              let lines = try? JSONDecoder().decode([CopiedDocumentLine].self, from: data),
+              !lines.isEmpty
+        else { return [] }
+
+        var result: [DocumentItem] = []
+        var nextOrder = startingSortOrder
+        let now = Date()
+
+        for copied in lines {
+            let newParentId = UUID().uuidString
+            var parent = copied.item
+            parent.id = newParentId
+            parent.documentId = targetDocumentId
+            parent.parentItemId = nil
+            parent.sortOrder = nextOrder
+            parent.createdAt = now
+            parent.externalSource = nil
+            parent.externalId = nil
+            parent.externalHash = nil
+            result.append(parent)
+            nextOrder += 1
+
+            for (childIdx, rawChild) in copied.children.enumerated() {
+                var child = rawChild
+                child.id = UUID().uuidString
+                child.documentId = targetDocumentId
+                child.parentItemId = newParentId
+                child.sortOrder = childIdx
+                child.createdAt = now
+                child.externalSource = nil
+                child.externalId = nil
+                child.externalHash = nil
+                result.append(child)
+            }
+        }
+        return result
+    }
+}
+
 /// Direct WYSIWYG A4 paper editor for Invoices and Estimates.
 /// Renders the document's active `LayoutCanvas` at 1:1 PostScript points with uniform pinch-to-zoom,
 /// live real-data header/footer blocks, and inline-editable line items directly inside the table zone.
@@ -15,7 +87,7 @@ struct WYSIWYGDocumentSheetView: View {
     let client: Client?
     let project: Project?
     let paymentMethod: PaymentMethod?
-    let assetLoader: (String) -> Data?
+    let assetLoader: @Sendable (String) -> Data?
     let fallbackLogoData: Data?
 
     @Binding var zoom: CGFloat
@@ -27,12 +99,52 @@ struct WYSIWYGDocumentSheetView: View {
     let onRemoveItem: (String) -> Void
     let onOpenCatalog: () -> Void
     let onUnlockRequested: () -> Void
+    let copiedLineCount: Int
+    let onCopyLine: (ComputedLineItem) -> Void
+    let onPasteLines: () -> Void
 
     private let ptPerMm: CGFloat = 72.0 / 25.4
     @State private var pinchBaseZoom: CGFloat? = nil
     @State private var isPinching: Bool = false
     @State private var lastViewportSize: CGSize = .zero
     @State private var hoveredItemId: String? = nil
+    @State private var headerBackdropImage: NSImage? = nil
+
+    private struct HeaderBackdropKey: Equatable {
+        let docId: String
+        let number: String
+        let title: String
+        let issueDate: TimeInterval
+        let dueDate: TimeInterval
+        let paymentDays: Int
+        let language: DocumentLanguage
+        let layoutId: String?
+        let clientId: String?
+        let projectId: String?
+        let layout: LayoutConfig
+        let client: Client?
+        let project: Project?
+        let profile: BusinessProfile
+    }
+
+    private var headerBackdropKey: HeaderBackdropKey {
+        HeaderBackdropKey(
+            docId: doc.id,
+            number: doc.number,
+            title: doc.title,
+            issueDate: doc.issueDate.timeIntervalSinceReferenceDate,
+            dueDate: doc.dueDate?.timeIntervalSinceReferenceDate ?? 0,
+            paymentDays: doc.paymentDays,
+            language: doc.language,
+            layoutId: doc.layoutId,
+            clientId: doc.clientId,
+            projectId: doc.projectId,
+            layout: layout,
+            client: client,
+            project: project,
+            profile: profile
+        )
+    }
 
     private var canvas: LayoutCanvas {
         layout.resolvedCanvas(kind: doc.kind).upgradingLegacyTextBlocks(documentKind: doc.kind)
@@ -106,6 +218,10 @@ struct WYSIWYGDocumentSheetView: View {
             .onAppear {
                 lastViewportSize = viewportGeo.size
                 if needsAutoFit { fitZoom(viewportGeo.size, pageW_pt: pageW_pt) }
+                refreshHeaderBackdrop()
+            }
+            .onChange(of: headerBackdropKey) { _, _ in
+                refreshHeaderBackdrop()
             }
             .onChange(of: viewportGeo.size) { _, newSize in
                 lastViewportSize = newSize
@@ -153,20 +269,17 @@ struct WYSIWYGDocumentSheetView: View {
         let mBottom = CGFloat(canvas.marginBottomMm) * ptPerMm
 
         ZStack(alignment: .topLeading) {
-            // 1. Paper surface
+            // 1. Paper surface (shadow applied strictly to the sheet background, never to child blocks)
             Color.fromHex(canvas.pageBackgroundColorHex)
+                .shadow(color: .black.opacity(0.11), radius: 14, x: 0, y: 5)
 
-            // 2. Positioned static header & graphic blocks from the active LayoutCanvas (with REAL document data!)
-            ForEach(canvas.blocks.filter { $0.isVisible && $0.kind != .lineItemsTable && $0.kind != .paymentFooter }) { block in
-                if block.pageVisibility != .lastPageOnly && block.flowAnchor == .absolute {
-                    liveStaticBlockView(block)
-                        .frame(
-                            width: max(6, CGFloat(block.widthMm) * ptPerMm),
-                            height: max(4, CGFloat(block.heightMm) * ptPerMm),
-                            alignment: .topLeading
-                        )
-                        .offset(x: CGFloat(block.xMm) * ptPerMm, y: CGFloat(block.yMm) * ptPerMm)
-                }
+            // 2. Pixel-identical CoreGraphics + CoreText Page 1 header & graphic backdrop
+            if let backdrop = headerBackdropImage {
+                Image(nsImage: backdrop)
+                    .resizable()
+                    .interpolation(.high)
+                    .frame(width: pageW, height: minPageH, alignment: .topLeading)
+                    .allowsHitTesting(false)
             }
 
             // 3. Flowing Editable Content Column (Table + Inline Add Controls + Live Totals + Payment/QR)
@@ -174,7 +287,7 @@ struct WYSIWYGDocumentSheetView: View {
                 Spacer().frame(height: tableStartY)
 
                 editableTableSection(tBlock: tBlock, tableW: tableW)
-                    .frame(width: tableW, alignment: .leading)
+                    .frame(minWidth: tableW, alignment: .leading)
                     .padding(.leading, tableX)
 
                 Spacer(minLength: 28)
@@ -186,144 +299,57 @@ struct WYSIWYGDocumentSheetView: View {
             .frame(minWidth: pageW, maxWidth: pageW, minHeight: minPageH, alignment: .topLeading)
         }
         .frame(minWidth: pageW, maxWidth: pageW, minHeight: minPageH, alignment: .topLeading)
-        .shadow(color: .black.opacity(0.11), radius: 14, x: 0, y: 5)
     }
 
-    // MARK: - Live Real-Data Static Blocks
+    // MARK: - CoreGraphics Header Backdrop Rendering
 
-    @ViewBuilder
-    private func liveStaticBlockView(_ block: CanvasBlock) -> some View {
-        let style = block.boxStyle
-        let content: AnyView = {
-            switch block.kind {
-            case .logo:
-                let cfg = block.logoConfig ?? LogoBlockConfig()
-                let data = cfg.assetRelPath.flatMap { assetLoader($0) } ?? fallbackLogoData
-                if let data, let img = CanvasBlockPreviewView.nsImage(from: data) {
-                    return AnyView(
-                        Image(nsImage: img)
-                            .resizable()
-                            .aspectRatio(contentMode: cfg.contentMode == .fill ? .fill : .fit)
-                            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-                            .clipped()
-                    )
-                } else {
-                    let letter = String(profile.firstName.prefix(1)).uppercased()
-                    return AnyView(
-                        ZStack {
-                            Circle().fill(Color.fromHex(canvas.defaultTextColorHex))
-                            Text(letter.isEmpty ? "C" : letter)
-                                .font(.system(size: max(8, CGFloat(min(block.widthMm, block.heightMm)) * ptPerMm * 0.45), weight: .bold))
-                                .foregroundStyle(.white)
-                        }
-                        .aspectRatio(1, contentMode: .fit)
-                    )
-                }
-
-            case .customImage:
-                let cfg = block.imageConfig ?? CustomImageBlockConfig()
-                if let rel = cfg.assetRelPath, let data = assetLoader(rel), let img = CanvasBlockPreviewView.nsImage(from: data) {
-                    return AnyView(
-                        Image(nsImage: img)
-                            .resizable()
-                            .aspectRatio(contentMode: cfg.contentMode == .fill ? .fill : .fit)
-                            .frame(maxWidth: .infinity, maxHeight: .infinity)
-                            .clipped()
-                    )
-                }
-                return AnyView(EmptyView())
-
-            case .dividerLine:
-                let cfg = block.dividerConfig ?? DividerLineBlockConfig()
-                let col = Color.fromHex(cfg.colorHex ?? canvas.defaultRuleColorHex)
-                return AnyView(
-                    Canvas { ctx, size in
-                        var p = Path()
-                        if cfg.orientation == .horizontal {
-                            p.move(to: CGPoint(x: 0, y: size.height / 2))
-                            p.addLine(to: CGPoint(x: size.width, y: size.height / 2))
-                        } else {
-                            p.move(to: CGPoint(x: size.width / 2, y: 0))
-                            p.addLine(to: CGPoint(x: size.width / 2, y: size.height))
-                        }
-                        let dash: [CGFloat] = cfg.lineStyle == .dashed ? [4, 3] : []
-                        ctx.stroke(p, with: .color(col), style: StrokeStyle(lineWidth: max(0.5, CGFloat(cfg.thicknessPt)), dash: dash))
-                    }
-                )
-
-            case .shapeRect:
-                let cfg = block.shapeConfig ?? ShapeRectBlockConfig()
-                let fill = Color.fromHex(style.fillColorHex ?? canvas.defaultAccentColorHex).opacity(style.fillOpacity)
-                switch cfg.shapeKind {
-                case .rectangle:
-                    return AnyView(RoundedRectangle(cornerRadius: CGFloat(style.cornerRadiusMm) * ptPerMm, style: .continuous).fill(fill))
-                case .pill:
-                    return AnyView(Capsule().fill(fill))
-                case .ellipse:
-                    return AnyView(Ellipse().fill(fill))
-                }
-
-            case .customText:
-                let cfg = block.textConfig ?? CustomTextBlockConfig()
-                let runs = cfg.resolvedRuns(for: doc.language)
-                let resolved = RichTextTagResolver.resolve(runs: runs, tokens: realDocumentTokens, collapseEmptyTagLines: cfg.collapseEmptyTagLines)
-                return AnyView(renderRichRuns(resolved, block: block))
-
-            default:
-                return AnyView(EmptyView())
-            }
-        }()
-
-        content
-            .padding(.top, CGFloat(style.paddingTopMm) * ptPerMm)
-            .padding(.bottom, CGFloat(style.paddingBottomMm) * ptPerMm)
-            .padding(.leading, CGFloat(style.paddingLeftMm) * ptPerMm)
-            .padding(.trailing, CGFloat(style.paddingRightMm) * ptPerMm)
-            .opacity(style.opacity)
-    }
-
-    @ViewBuilder
-    private func renderRichRuns(_ runs: [RichTextRun], block: CanvasBlock) -> some View {
-        let t = block.typography
-        let baseFamily = t.fontFamily ?? canvas.defaultFontFamily
-        let baseSize = t.fontSizePt ?? canvas.defaultFontSizePt
-        let baseWeight = t.fontWeight ?? .regular
-        let baseColorHex = t.textColorHex ?? canvas.defaultTextColorHex
-        let exactLineHeight = CGFloat(max(0.4, t.lineHeightMultiple) * baseSize)
-
-        let hAlign: HorizontalAlignment = switch t.alignment { case .leading: .leading; case .center: .center; case .trailing: .trailing }
-        let tAlign: TextAlignment = switch t.alignment { case .leading: .leading; case .center: .center; case .trailing: .trailing }
-        let fAlign: Alignment = switch t.alignment { case .leading: .topLeading; case .center: .top; case .trailing: .topTrailing }
-
-        let lines = splitRuns(runs)
-        VStack(alignment: hAlign, spacing: 0) {
-            ForEach(Array(lines.enumerated()), id: \.offset) { _, lineRuns in
-                let lineText: Text = lineRuns.reduce(Text("")) { acc, run in
-                    let transformed: String = switch t.textTransform {
-                    case .none: run.text
-                    case .uppercase: run.text.uppercased()
-                    case .lowercase: run.text.lowercased()
-                    }
-                    let size = CGFloat(run.fontSizePt ?? baseSize)
-                    let weight: Font.Weight = run.isBold ? .bold : swiftUIWeight(baseWeight)
-                    let isItalic = run.isItalic || t.isItalic
-                    let f: Font = (baseFamily == "SF Pro" || baseFamily == "System" || baseFamily.isEmpty)
-                        ? .system(size: size, weight: weight)
-                        : .custom(baseFamily, size: size).weight(weight)
-                    var piece = Text(transformed)
-                        .font(isItalic ? f.italic() : f)
-                        .foregroundColor(Color.fromHex(run.colorHex ?? baseColorHex))
-                    if run.isUnderline { piece = piece.underline() }
-                    if abs(t.letterSpacingPt) > 0.01 { piece = piece.tracking(CGFloat(t.letterSpacingPt)) }
-                    return acc + piece
-                }
-                lineText
-                    .multilineTextAlignment(tAlign)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .frame(minHeight: exactLineHeight, alignment: fAlign)
-            }
+    private func refreshHeaderBackdrop() {
+        let ctx = DocumentRenderContext(
+            document: doc,
+            items: [],
+            profile: profile,
+            client: client,
+            project: project,
+            paymentMethod: paymentMethod,
+            layout: layout,
+            logoData: fallbackLogoData,
+            signatureData: nil,
+            assetLoader: assetLoader
+        )
+        let pdfData = DocumentPDFRenderer.renderHeaderBackdropPDFData(context: ctx)
+        guard let provider = CGDataProvider(data: pdfData as CFData),
+              let pdfDoc = CGPDFDocument(provider),
+              let page = pdfDoc.page(at: 1) else {
+            headerBackdropImage = nil
+            return
         }
-        .frame(maxWidth: .infinity, alignment: fAlign)
+        let box = page.getBoxRect(.mediaBox)
+        guard box.width > 0, box.height > 0 else {
+            headerBackdropImage = nil
+            return
+        }
+        let scale: CGFloat = 2.5
+        let pxW = max(1, Int(ceil(box.width * scale)))
+        let pxH = max(1, Int(ceil(box.height * scale)))
+        guard let cgCtx = CGContext(
+            data: nil,
+            width: pxW,
+            height: pxH,
+            bitsPerComponent: 8,
+            bytesPerRow: 0,
+            space: CGColorSpaceCreateDeviceRGB(),
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ) else {
+            headerBackdropImage = nil
+            return
+        }
+        cgCtx.interpolationQuality = .high
+        cgCtx.scaleBy(x: scale, y: scale)
+        cgCtx.translateBy(x: -box.minX, y: -box.minY)
+        cgCtx.drawPDFPage(page)
+        if let cgImg = cgCtx.makeImage() {
+            headerBackdropImage = NSImage(cgImage: cgImg, size: NSSize(width: box.width, height: box.height))
+        }
     }
 
     // MARK: - Inline Editable Line-Items Table (Directly on the A4 Sheet!)
@@ -361,7 +387,7 @@ struct WYSIWYGDocumentSheetView: View {
 
         VStack(alignment: .leading, spacing: 0) {
             if cfg.headerStyle == .hairline && cfg.showQuantityColumn {
-                Rectangle().fill(ruleColor).frame(height: 0.65)
+                Rectangle().fill(ruleColor).frame(width: tableW, height: 0.65)
                     .padding(.bottom, 4)
             }
 
@@ -380,10 +406,11 @@ struct WYSIWYGDocumentSheetView: View {
             .foregroundStyle(cfg.headerTextHex.map { Color.fromHex($0) } ?? (cfg.headerStyle == .minimal ? mutedColor : textColor))
             .padding(.vertical, cfg.headerStyle == .tintedBand ? 5 : 4)
             .padding(.horizontal, cfg.headerStyle == .tintedBand ? 5 : 0)
+            .frame(width: tableW, alignment: .leading)
             .background(cfg.headerStyle == .tintedBand ? Color.fromHex(cfg.headerFillHex) : .clear)
 
             if cfg.headerStyle == .hairline {
-                Rectangle().fill(ruleColor).frame(height: 0.7)
+                Rectangle().fill(ruleColor).frame(width: tableW, height: 0.7)
             }
 
             // Editable Line Item Rows
@@ -397,7 +424,7 @@ struct WYSIWYGDocumentSheetView: View {
                             .buttonStyle(.chiffresSecondaryCompact)
                     }
                 }
-                .frame(maxWidth: .infinity)
+                .frame(width: tableW)
                 .padding(.vertical, 24)
             } else {
                 ForEach(Array(topLines.enumerated()), id: \.element.item.id) { idx, line in
@@ -405,6 +432,7 @@ struct WYSIWYGDocumentSheetView: View {
                         line: line,
                         rowIndex: idx,
                         totalRows: topLines.count,
+                        tableW: tableW,
                         cfg: cfg,
                         qtyW: qtyW,
                         unitW: unitW,
@@ -421,16 +449,23 @@ struct WYSIWYGDocumentSheetView: View {
             // Quiet Inline Add Bar directly on the paper (hidden when locked)
             if !doc.isLocked {
                 HStack(spacing: 6) {
-                    inlineAddPill("+ Line", icon: "plus") { onAddItem(.cost, .subtract) }
-                    inlineAddPill("+ Group", icon: "folder.badge.plus") { onAddItem(.group, .subtract) }
-                    inlineAddPill("+ Subtotal", icon: "sum") { onAddItem(.subtotal, .subtract) }
-                    inlineAddPill("+ Discount %", icon: "percent") { onAddItem(.dynamicCost, .subtract) }
+                    inlineAddPill("Line", icon: "plus") { onAddItem(.cost, .subtract) }
+                    inlineAddPill("Group", icon: "folder.badge.plus") { onAddItem(.group, .subtract) }
                     inlineAddPill("Catalog", icon: "books.vertical") { onOpenCatalog() }
+                    if copiedLineCount > 0 {
+                        inlineAddPill(
+                            copiedLineCount == 1 ? "Paste Line" : "Paste \(copiedLineCount) Lines",
+                            icon: "doc.on.clipboard"
+                        ) { onPasteLines() }
+                    }
 
                     Menu {
+                        Button("Subtotal") { onAddItem(.subtotal, .subtract) }
+                        Button("Discount (-%)") { onAddItem(.dynamicCost, .subtract) }
+                        Button("Surcharge (+%)") { onAddItem(.dynamicCost, .add) }
+                        Divider()
                         Button("Section Title") { onAddItem(.title, .subtract) }
                         Button("Note Paragraph") { onAddItem(.note, .subtract) }
-                        Button("Surcharge (+%)") { onAddItem(.dynamicCost, .add) }
                         Divider()
                         Button("Page Break") { onAddItem(.pageBreak, .subtract) }
                     } label: {
@@ -444,6 +479,7 @@ struct WYSIWYGDocumentSheetView: View {
                     .menuStyle(.borderlessButton)
                     .fixedSize()
                 }
+                .frame(width: tableW, alignment: .leading)
                 .padding(.top, 12)
                 .padding(.bottom, 6)
             }
@@ -455,6 +491,7 @@ struct WYSIWYGDocumentSheetView: View {
         line: ComputedLineItem,
         rowIndex: Int,
         totalRows: Int,
+        tableW: CGFloat,
         cfg: TableBlockConfig,
         qtyW: CGFloat,
         unitW: CGFloat,
@@ -466,11 +503,11 @@ struct WYSIWYGDocumentSheetView: View {
         ruleColor: Color
     ) -> some View {
         let itemId = line.item.id
-        let isHovered = hoveredItemId == itemId && !doc.isLocked
+        let isHovered = hoveredItemId == itemId
         let itemBinding = safeItemBinding(id: itemId, fallback: line.item)
 
-        VStack(alignment: .leading, spacing: 0) {
-            ZStack(alignment: .topTrailing) {
+        HStack(alignment: .top, spacing: 0) {
+            VStack(alignment: .leading, spacing: 0) {
                 rowContent(
                     line: line,
                     item: itemBinding,
@@ -490,36 +527,71 @@ struct WYSIWYGDocumentSheetView: View {
                     RoundedRectangle(cornerRadius: 4, style: .continuous)
                         .fill(
                             isHovered
-                                ? ChiffresTheme.vermilion.opacity(0.04)
+                                ? (doc.isLocked ? ChiffresTheme.inkSecondary.opacity(0.04) : ChiffresTheme.vermilion.opacity(0.04))
                                 : (cfg.zebraStriping && rowIndex % 2 == 1 ? Color.fromHex(cfg.zebraFillHex) : .clear)
                         )
                 )
                 .overlay(
                     RoundedRectangle(cornerRadius: 4, style: .continuous)
-                        .strokeBorder(isHovered ? ChiffresTheme.vermilion.opacity(0.28) : .clear, lineWidth: 0.75)
+                        .strokeBorder(
+                            isHovered
+                                ? (doc.isLocked ? ChiffresTheme.hairline : ChiffresTheme.vermilion.opacity(0.28))
+                                : .clear,
+                            lineWidth: 0.75
+                        )
                 )
 
-                // Hover-reveal quiet row actions tucked cleanly in the right margin (never covers "Prix" or amounts)
-                if isHovered {
-                    HStack(spacing: 2) {
-                        if rowIndex > 0 {
-                            rowMiniIcon("arrow.up") { onMoveTopLevelItem(itemId, -1) }
-                        }
-                        if rowIndex < totalRows - 1 {
-                            rowMiniIcon("arrow.down") { onMoveTopLevelItem(itemId, 1) }
-                        }
-                        rowMiniIcon("trash", destructive: true) { onRemoveItem(itemId) }
-                    }
-                    .padding(2)
-                    .background(Color.white.opacity(0.96), in: Capsule())
-                    .overlay(Capsule().strokeBorder(ChiffresTheme.hairline, lineWidth: 0.75))
-                    .offset(x: 56, y: 2)
+                if cfg.showRowSeparators {
+                    Rectangle().fill(Color.fromHex(cfg.rowSeparatorHex)).frame(height: 0.5)
                 }
             }
-            .onHover { hoveredItemId = $0 ? itemId : (hoveredItemId == itemId ? nil : hoveredItemId) }
+            .frame(width: tableW, alignment: .leading)
 
-            if cfg.showRowSeparators {
-                Rectangle().fill(Color.fromHex(cfg.rowSeparatorHex)).frame(height: 0.5)
+            // Hover-reveal quiet row actions inside the same hover hit-area (including the 6pt margin)
+            HStack(spacing: 2) {
+                rowMiniIcon("doc.on.doc") { onCopyLine(line) }
+                    .help(line.item.kind == .group ? "Copy Group" : "Copy Line")
+                if !doc.isLocked {
+                    if rowIndex > 0 {
+                        rowMiniIcon("arrow.up") { onMoveTopLevelItem(itemId, -1) }
+                    }
+                    if rowIndex < totalRows - 1 {
+                        rowMiniIcon("arrow.down") { onMoveTopLevelItem(itemId, 1) }
+                    }
+                    rowMiniIcon("trash", destructive: true) { onRemoveItem(itemId) }
+                }
+            }
+            .padding(2)
+            .background(Color.white.opacity(0.96), in: Capsule())
+            .overlay(Capsule().strokeBorder(ChiffresTheme.hairline, lineWidth: 0.75))
+            .fixedSize()
+            .padding(.leading, 6)
+            .padding(.top, 2)
+            .frame(width: 92, alignment: .leading)
+            .opacity(isHovered ? 1 : 0)
+            .allowsHitTesting(isHovered)
+        }
+        .contentShape(Rectangle())
+        .onHover { hovering in
+            if hovering {
+                hoveredItemId = itemId
+            } else if hoveredItemId == itemId {
+                hoveredItemId = nil
+            }
+        }
+        .contextMenu {
+            Button(line.item.kind == .group ? "Copy Group" : "Copy Line") {
+                onCopyLine(line)
+            }
+            if !doc.isLocked {
+                Button("Paste Line(s)") {
+                    onPasteLines()
+                }
+                .disabled(copiedLineCount == 0)
+                Divider()
+                Button("Delete", role: .destructive) {
+                    onRemoveItem(itemId)
+                }
             }
         }
     }
@@ -941,7 +1013,7 @@ struct WYSIWYGDocumentSheetView: View {
         Button(action: action) {
             HStack(spacing: 3) {
                 Image(systemName: icon).font(.system(size: 8.5, weight: .semibold))
-                Text(title).font(.system(size: 9, weight: .medium))
+                Text(title).font(.system(size: 9, weight: .medium)).lineLimit(1)
             }
             .foregroundStyle(ChiffresTheme.inkSecondary)
             .padding(.horizontal, 7)
@@ -949,6 +1021,7 @@ struct WYSIWYGDocumentSheetView: View {
             .background(Color.black.opacity(0.045), in: Capsule())
         }
         .buttonStyle(.plain)
+        .fixedSize()
     }
 
     private func rowMiniIcon(_ icon: String, destructive: Bool = false, action: @escaping () -> Void) -> some View {
@@ -959,78 +1032,5 @@ struct WYSIWYGDocumentSheetView: View {
                 .frame(width: 18, height: 18)
         }
         .buttonStyle(.plain)
-    }
-
-    private var realDocumentTokens: [String: String] {
-        let strings = DocumentPDFStrings.forLanguage(doc.language)
-        let due = doc.dueDate ?? Calendar.current.date(byAdding: .day, value: doc.paymentDays, to: doc.issueDate) ?? doc.issueDate
-        let city = profile.city.isEmpty ? "Fribourg" : profile.city
-        let cityDate = String(format: strings.datePrefixFormat, city, SwissFormat.date(doc.issueDate))
-        let leadParts = [project?.name, doc.title].compactMap { $0 }.filter { !$0.isEmpty }
-        let clientCountry: String = {
-            guard let code = client?.countryCode, !code.isEmpty else { return "" }
-            if code.uppercased() == "CH" { return doc.language == .en ? "Switzerland" : (doc.language == .de ? "Schweiz" : "Suisse") }
-            return code
-        }()
-        return [
-            "document.number": doc.number.isEmpty ? "(Draft)" : doc.number,
-            "document.title": doc.title,
-            "document.date": SwissFormat.date(doc.issueDate),
-            "document.cityDate": cityDate,
-            "document.dueDate": SwissFormat.date(due),
-            "document.kind": doc.kind == .estimate ? strings.estimateTitle : strings.invoiceTitle,
-            "client.organization": client?.organization ?? "",
-            "client.contact": client?.contactFullName ?? "",
-            "client.name": client?.displayName ?? "",
-            "client.street": client?.address ?? "",
-            "client.zip": client?.zip ?? "",
-            "client.city": client?.city ?? "",
-            "client.country": clientCountry,
-            "client.address": client?.formattedAddressLines.joined(separator: ", ") ?? "",
-            "client.fullAddress": client?.formattedAddressLines.joined(separator: "\n") ?? "",
-            "sender.name": profile.displayName,
-            "sender.street": profile.address,
-            "sender.zip": profile.zip,
-            "sender.city": profile.city,
-            "sender.country": profile.countryDisplayName,
-            "sender.email": profile.email,
-            "sender.phone": profile.phone,
-            "sender.website": profile.website,
-            "project.name": project?.name ?? "",
-            "project.lead": leadParts.joined(separator: " - "),
-            "profile.name": profile.displayName,
-            "profile.email": profile.email,
-            "profile.phone": profile.phone,
-            "profile.website": profile.website,
-            "total": SwissFormat.amount(calculation.grandTotal, currency: doc.currencyCode),
-            "page": "1",
-            "pages": "1"
-        ]
-    }
-
-    private func splitRuns(_ runs: [RichTextRun]) -> [[RichTextRun]] {
-        var lines: [[RichTextRun]] = [[]]
-        for run in runs {
-            let parts = run.text.components(separatedBy: "\n")
-            for (idx, part) in parts.enumerated() {
-                if idx > 0 { lines.append([]) }
-                if !part.isEmpty {
-                    var copy = run
-                    copy.text = part
-                    lines[lines.count - 1].append(copy)
-                }
-            }
-        }
-        return lines
-    }
-
-    private func swiftUIWeight(_ w: CanvasTextWeight) -> Font.Weight {
-        switch w {
-        case .light: .light
-        case .regular: .regular
-        case .medium: .medium
-        case .semibold: .semibold
-        case .bold: .bold
-        }
     }
 }

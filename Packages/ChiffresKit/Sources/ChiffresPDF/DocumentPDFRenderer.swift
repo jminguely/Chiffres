@@ -497,6 +497,15 @@ public enum DocumentPDFRenderer {
         PDFDocument(data: renderPDFData(context: context))
     }
 
+    /// Renders only Page 1's static header & graphic blocks (omitting the line-items table and footer)
+    /// so the WYSIWYG document editor can display a pixel-identical CoreGraphics/CoreText backdrop.
+    public static func renderHeaderBackdropPDFData(context input: DocumentRenderContext) -> Data {
+        let canvas = input.layout
+            .resolvedCanvas(kind: input.document.kind)
+            .upgradingLegacyTextBlocks(documentKind: input.document.kind)
+        return DocumentCanvasRenderer.renderHeaderBackdropPDFData(context: input, canvas: canvas)
+    }
+
     // MARK: - CGV 2-Column Annex
 
     internal static func renderCGVAnnexExternal(

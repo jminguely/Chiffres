@@ -142,7 +142,7 @@ struct CanvasBlockPreviewView: View {
                 .resizable()
                 .aspectRatio(contentMode: cfg.contentMode == .fill ? .fill : .fit)
                 .colorMultiply(cfg.renderInLightColor ? Color.fromHex(canvas.defaultTextColorHex) : .white)
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
                 .clipped()
         } else {
             let letter = String(previewData.profile.firstName.prefix(1)).uppercased()
@@ -620,6 +620,12 @@ struct CanvasBlockPreviewView: View {
         let lines = splitRunsByNewline(resolved)
         let exactLineHeight = CGFloat(max(0.4, t.lineHeightMultiple) * baseSize) * ptScale
 
+        let lineBoxAlignment: Alignment = switch t.alignment {
+        case .leading: .bottomLeading
+        case .center: .bottom
+        case .trailing: .bottomTrailing
+        }
+
         VStack(alignment: horizontalAlignment, spacing: 0) {
             ForEach(Array(lines.enumerated()), id: \.offset) { _, lineRuns in
                 let lineText: Text = lineRuns.reduce(Text("")) { acc, run in
@@ -649,7 +655,7 @@ struct CanvasBlockPreviewView: View {
                 lineText
                     .multilineTextAlignment(textAlignment)
                     .fixedSize(horizontal: false, vertical: true)
-                    .frame(minHeight: exactLineHeight, alignment: frameAlignment)
+                    .frame(minHeight: exactLineHeight, alignment: lineBoxAlignment)
             }
         }
         .frame(maxWidth: .infinity, alignment: frameAlignment)
@@ -759,11 +765,38 @@ struct CanvasBlockPreviewView: View {
     }
 
     static func nsImage(from data: Data) -> NSImage? {
-        if let img = NSImage(data: data) { return img }
-        if let pdf = PDFDocument(data: data), let page = pdf.page(at: 0) {
-            return page.thumbnail(of: NSSize(width: 400, height: 400), for: .mediaBox)
+        // Render vector PDFs via CGPDFDocument into a crisp 3x bitmap matching CanvasPDFEngine.drawGraphic
+        // (avoids macOS SwiftUI NSPDFImageRep offset/alignment quirks).
+        if data.starts(with: Data("%PDF".utf8)),
+           let provider = CGDataProvider(data: data as CFData),
+           let pdfDoc = CGPDFDocument(provider),
+           let page = pdfDoc.page(at: 1) {
+            let box = page.getBoxRect(.mediaBox)
+            if box.width > 0 && box.height > 0 {
+                let targetMax: CGFloat = 480
+                let scale = min(targetMax / box.width, targetMax / box.height)
+                let pxW = max(1, Int(ceil(box.width * scale)))
+                let pxH = max(1, Int(ceil(box.height * scale)))
+                if let ctx = CGContext(
+                    data: nil,
+                    width: pxW,
+                    height: pxH,
+                    bitsPerComponent: 8,
+                    bytesPerRow: 0,
+                    space: CGColorSpaceCreateDeviceRGB(),
+                    bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+                ) {
+                    ctx.interpolationQuality = .high
+                    ctx.scaleBy(x: scale, y: scale)
+                    ctx.translateBy(x: -box.minX, y: -box.minY)
+                    ctx.drawPDFPage(page)
+                    if let cg = ctx.makeImage() {
+                        return NSImage(cgImage: cg, size: NSSize(width: box.width, height: box.height))
+                    }
+                }
+            }
         }
-        return nil
+        return NSImage(data: data)
     }
 }
 

@@ -351,6 +351,7 @@ enum CanvasPDFEngine {
 
                     ctx.translateBy(x: dx, y: dy)
                     ctx.scaleBy(x: scale, y: scale)
+                    ctx.translateBy(x: -media.minX, y: -media.minY)
                     ctx.drawPDFPage(page)
                     return
                 }

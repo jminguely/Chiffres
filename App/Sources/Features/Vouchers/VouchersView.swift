@@ -13,6 +13,9 @@ struct VouchersView: View {
     @State private var showPDFPreview = true
     @State private var previewPDFData: Data?
     @State private var showSettings = false
+    @State private var lastSavedDraft: Voucher?
+    @State private var isAutoSaving: Bool = false
+    @State private var autoSaveTask: Task<Void, Never>? = nil
 
     enum VoucherFilter: String, CaseIterable, Identifiable {
         case all = "All"
@@ -88,6 +91,7 @@ struct VouchersView: View {
             selectedVoucherId = newValue
         }
         .onChange(of: selectedVoucherId) { _, newValue in
+            flushAutoSave()
             if appState.selectedVoucherId != newValue {
                 appState.selectedVoucherId = newValue
             }
@@ -95,7 +99,8 @@ struct VouchersView: View {
         }
         .onChange(of: appState.vouchers) { _, _ in
             if let sid = selectedVoucherId, let updated = appState.vouchers.first(where: { $0.id == sid }) {
-                if draft?.id != updated.id || draft?.updatedAt != updated.updatedAt {
+                if draft?.id != updated.id || (!isAutoSaving && draft?.updatedAt != updated.updatedAt) {
+                    lastSavedDraft = updated
                     draft = updated
                     refreshPreview()
                 }
@@ -104,7 +109,13 @@ struct VouchersView: View {
                 loadSelectedVoucher()
             }
         }
-        .onChange(of: draft) { _, _ in refreshPreview() }
+        .onChange(of: draft) { _, newValue in
+            if newValue != lastSavedDraft {
+                refreshPreview()
+                scheduleAutoSave()
+            }
+        }
+        .onDisappear { flushAutoSave() }
     }
 
     // MARK: - Left Column: Filterable Voucher List with One-Click Used Tick
@@ -335,8 +346,25 @@ struct VouchersView: View {
                 .buttonStyle(.bordered)
                 .tint(v.isUsed ? .secondary : .green)
 
-                Button("Save") { saveDraft() }
+                HStack(spacing: 4) {
+                    Circle()
+                        .fill(isAutoSaving ? ChiffresTheme.warning : ChiffresTheme.positive)
+                        .frame(width: 5.5, height: 5.5)
+                    Text(isAutoSaving ? "Saving…" : "Saved")
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(ChiffresTheme.inkSecondary)
+                }
+                .padding(.horizontal, 8)
+                .padding(.vertical, 4)
+                .background(ChiffresTheme.surfaceSubtle, in: Capsule())
+                .fixedSize()
+                .help("Changes are saved automatically (⌘S to save immediately)")
+
+                Button("") { saveDraft(silent: false) }
                     .keyboardShortcut("s", modifiers: .command)
+                    .frame(width: 0, height: 0)
+                    .opacity(0)
+                    .accessibilityHidden(true)
 
                 Button {
                     saveDraft(silent: true)
@@ -632,10 +660,15 @@ struct VouchersView: View {
     }
 
     private func loadSelectedVoucher() {
+        autoSaveTask?.cancel()
+        autoSaveTask = nil
+        isAutoSaving = false
         if let id = selectedVoucherId, let found = appState.vouchers.first(where: { $0.id == id }) {
+            lastSavedDraft = found
             draft = found
             refreshPreview()
         } else {
+            lastSavedDraft = nil
             draft = nil
             previewPDFData = nil
         }
@@ -650,11 +683,13 @@ struct VouchersView: View {
     }
 
     private func createVoucher() {
+        flushAutoSave()
         guard let store = appState.store else { return }
         do {
             let created = try store.createManualVoucher()
             appState.reloadAll()
             selectedVoucherId = created.id
+            lastSavedDraft = created
             draft = created
             refreshPreview()
             appState.showToast("Created voucher \(created.code)")
@@ -664,11 +699,15 @@ struct VouchersView: View {
     }
 
     private func quickToggleUsed(_ voucher: Voucher) {
+        if voucher.id == draft?.id {
+            flushAutoSave()
+        }
         guard let store = appState.store else { return }
         do {
             let updated = try store.toggleVoucherRedeemed(id: voucher.id, used: !voucher.isUsed)
             appState.reloadAll()
             if draft?.id == updated.id {
+                lastSavedDraft = updated
                 draft = updated
             }
             appState.showToast(updated.isUsed ? "Marked \(updated.code) as Used" : "Marked \(updated.code) as Active")
@@ -682,8 +721,42 @@ struct VouchersView: View {
         quickToggleUsed(v)
     }
 
+    private func scheduleAutoSave() {
+        guard let current = draft, current != lastSavedDraft else { return }
+        isAutoSaving = true
+        autoSaveTask?.cancel()
+        autoSaveTask = Task {
+            try? await Task.sleep(for: .milliseconds(450))
+            guard !Task.isCancelled else { return }
+            await MainActor.run {
+                saveDraft(silent: true)
+            }
+        }
+    }
+
+    private func flushAutoSave() {
+        autoSaveTask?.cancel()
+        autoSaveTask = nil
+        guard let current = draft else {
+            isAutoSaving = false
+            return
+        }
+        if isAutoSaving || current != lastSavedDraft {
+            saveDraft(silent: true)
+        }
+    }
+
     private func saveDraft(silent: Bool = false) {
-        guard let store = appState.store, var v = draft else { return }
+        autoSaveTask?.cancel()
+        autoSaveTask = nil
+        guard let store = appState.store, var v = draft else {
+            isAutoSaving = false
+            return
+        }
+        guard appState.vouchers.contains(where: { $0.id == v.id }) else {
+            isAutoSaving = false
+            return
+        }
         if v.status == .redeemed && v.redeemedAt == nil {
             v.redeemedAt = Date()
         } else if v.status != .redeemed {
@@ -691,23 +764,31 @@ struct VouchersView: View {
         }
         do {
             try store.saveVoucher(v)
-            draft = v
             appState.reloadAll()
-            refreshPreview()
+            let persisted = appState.vouchers.first(where: { $0.id == v.id }) ?? v
+            lastSavedDraft = persisted
+            draft = persisted
+            isAutoSaving = false
             if !silent {
-                appState.showToast("Saved voucher \(v.code)")
+                refreshPreview()
+                appState.showToast("Saved voucher \(persisted.code)")
             }
         } catch {
+            isAutoSaving = false
             appState.errorAlertMessage = error.localizedDescription
         }
     }
 
     private func deleteSelected() {
+        autoSaveTask?.cancel()
+        autoSaveTask = nil
+        isAutoSaving = false
         guard let store = appState.store, let id = draft?.id else { return }
+        lastSavedDraft = nil
+        draft = nil
+        selectedVoucherId = nil
         do {
             try store.deleteVoucher(id: id)
-            draft = nil
-            selectedVoucherId = nil
             appState.reloadAll()
             appState.showToast("Deleted voucher")
         } catch {
