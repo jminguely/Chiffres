@@ -11,6 +11,32 @@ struct ExpenseInspectorPane: View {
     let onMarkedReviewed: (String) -> Void
     let onDeleted: (String) -> Void
 
+    private struct EditableSnapshot: Equatable {
+        let isoDay: String
+        let label: String
+        let categoryId: String
+        let amount: Decimal
+        let originalAmount: Decimal?
+        let originalCurrency: String?
+        let notes: String
+        let status: ExpenseStatus
+
+        static func from(_ expense: Expense) -> EditableSnapshot {
+            let origAmt = expense.originalAmountDecimal.flatMap { $0 > 0 ? $0 : nil }
+            let origCur = expense.originalCurrency?.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
+            return EditableSnapshot(
+                isoDay: SwissFormat.isoDay(expense.expenseDate),
+                label: expense.label.trimmingCharacters(in: .whitespacesAndNewlines),
+                categoryId: expense.categoryId,
+                amount: expense.amountDecimal,
+                originalAmount: origAmt,
+                originalCurrency: (origCur?.isEmpty == false) ? origCur : nil,
+                notes: expense.notes,
+                status: expense.status
+            )
+        }
+    }
+
     @State private var date: Date
     @State private var label: String
     @State private var categoryId: String
@@ -19,9 +45,17 @@ struct ExpenseInspectorPane: View {
     @State private var originalCurrency: String
     @State private var notes: String
     @State private var status: ExpenseStatus
+    @State private var lastSavedExpense: Expense
+    @State private var isAutoSaving: Bool = false
+    @State private var autoSaveTask: Task<Void, Never>? = nil
+    @State private var isDeleted: Bool = false
     @State private var attachments: [ExpenseAttachment] = []
     @State private var selectedAttachmentId: String?
     @State private var isDropTargeted: Bool = false
+    @State private var isCalculatingFX: Bool = false
+    @State private var lastFXQuote: DailyExchangeRateQuote?
+    @State private var fxErrorMessage: String?
+    @State private var fxCalculationTask: Task<Void, Never>?
 
     init(
         expense: Expense,
@@ -39,29 +73,53 @@ struct ExpenseInspectorPane: View {
         _originalCurrency = State(initialValue: expense.originalCurrency ?? "")
         _notes = State(initialValue: expense.notes)
         _status = State(initialValue: expense.status)
+        _lastSavedExpense = State(initialValue: expense)
     }
 
     private var selectedAttachment: ExpenseAttachment? {
         attachments.first(where: { $0.id == selectedAttachmentId }) ?? attachments.first
     }
 
+    private var accountCurrencyCode: String {
+        let code = appState.profile.defaultCurrencyCode.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
+        return code.isEmpty ? "CHF" : code
+    }
+
+    private var canCalculateFX: Bool {
+        Decimal.parse(originalAmountText) > 0
+            && !originalCurrency.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            && !isCalculatingFX
+    }
+
     private var canMarkReviewed: Bool {
         !label.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && Decimal.parse(amountText) > 0
     }
 
-    private var isDirty: Bool {
-        let trimmedLabel = label.trimmingCharacters(in: .whitespacesAndNewlines)
-        let parsedAmt = Decimal.parse(amountText)
+    private var currentSnapshot: EditableSnapshot {
         let origAmt = Decimal.parse(originalAmountText)
         let origCur = originalCurrency.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
-        return !Calendar.current.isDate(date, inSameDayAs: expense.expenseDate)
-            || trimmedLabel != expense.label
-            || categoryId != expense.categoryId
-            || parsedAmt != expense.amountDecimal
-            || (origAmt > 0 ? origAmt.exactString : nil) != expense.originalAmount
-            || (origCur.isEmpty ? nil : origCur) != expense.originalCurrency
-            || notes != expense.notes
-            || status != expense.status
+        return EditableSnapshot(
+            isoDay: SwissFormat.isoDay(date),
+            label: label.trimmingCharacters(in: .whitespacesAndNewlines),
+            categoryId: categoryId,
+            amount: Decimal.parse(amountText),
+            originalAmount: origAmt > 0 ? origAmt : nil,
+            originalCurrency: origCur.isEmpty ? nil : origCur,
+            notes: notes,
+            status: status
+        )
+    }
+
+    private var lastSavedSnapshot: EditableSnapshot {
+        EditableSnapshot.from(lastSavedExpense)
+    }
+
+    private var isDirty: Bool {
+        currentSnapshot != lastSavedSnapshot
+    }
+
+    private var canAutoSaveCurrentState: Bool {
+        status == .needsReview || canMarkReviewed
     }
 
     var body: some View {
@@ -96,6 +154,41 @@ struct ExpenseInspectorPane: View {
             if selectedAttachmentId == nil || !attachments.contains(where: { $0.id == selectedAttachmentId }) {
                 selectedAttachmentId = attachments.first?.id
             }
+        }
+        .onDisappear {
+            fxCalculationTask?.cancel()
+            fxCalculationTask = nil
+            flushAutoSave()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.willTerminateNotification)) { _ in
+            flushAutoSave()
+        }
+        .onChange(of: currentSnapshot) { _, _ in
+            scheduleAutoSave()
+        }
+        .onChange(of: expense) { _, updated in
+            guard !isAutoSaving && !isDirty else { return }
+            lastSavedExpense = updated
+            guard EditableSnapshot.from(updated) != currentSnapshot else { return }
+            date = updated.expenseDate
+            label = updated.label
+            categoryId = updated.categoryId
+            amountText = updated.amountDecimal > 0 ? updated.amountDecimal.exactString : ""
+            originalAmountText = updated.originalAmount ?? ""
+            originalCurrency = updated.originalCurrency ?? ""
+            notes = updated.notes
+            status = updated.status
+        }
+        .onChange(of: date) { _, _ in
+            fxErrorMessage = nil
+            lastFXQuote = nil
+        }
+        .onChange(of: originalAmountText) { _, _ in
+            fxErrorMessage = nil
+        }
+        .onChange(of: originalCurrency) { _, _ in
+            fxErrorMessage = nil
+            lastFXQuote = nil
         }
         .overlay {
             if isDropTargeted {
@@ -148,20 +241,35 @@ struct ExpenseInspectorPane: View {
                 in: Capsule()
             )
 
-            if isDirty {
-                Text("Unsaved changes")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            }
-
             Spacer()
 
-            if status == .needsReview {
-                if isDirty {
-                    Button("Save Draft") { save(newStatus: .needsReview) }
+            Button("") { save(newStatus: status, showToast: true) }
+                .keyboardShortcut("s", modifiers: .command)
+                .frame(width: 0, height: 0)
+                .opacity(0)
+                .accessibilityHidden(true)
+
+            if status == .complete && !canMarkReviewed {
+                HStack(spacing: 4) {
+                    Circle()
+                        .fill(ChiffresTheme.warning)
+                        .frame(width: 5.5, height: 5.5)
+                    Text("Label & amount required")
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(ChiffresTheme.warning)
                 }
+                .padding(.horizontal, 8)
+                .padding(.vertical, 4)
+                .background(ChiffresTheme.warning.opacity(0.12), in: Capsule())
+                .fixedSize()
+                .help("Enter a supplier label and an amount greater than 0 to autosave this reviewed expense")
+            } else {
+                AutosaveStatusPill(isSaving: isAutoSaving)
+            }
+
+            if status == .needsReview {
                 Button {
-                    save(newStatus: .complete)
+                    save(newStatus: .complete, showToast: true)
                 } label: {
                     Label("Mark Reviewed", systemImage: "checkmark.circle.fill")
                 }
@@ -170,14 +278,9 @@ struct ExpenseInspectorPane: View {
                 .keyboardShortcut(.return, modifiers: .command)
             } else {
                 Button("Move to Pending") {
-                    save(newStatus: .needsReview)
+                    save(newStatus: .needsReview, showToast: true)
                 }
-                Button("Save Changes") {
-                    save(newStatus: .complete)
-                }
-                .buttonStyle(.chiffresPrimary)
-                .disabled(!isDirty || !canMarkReviewed)
-                .keyboardShortcut("s", modifiers: .command)
+                .buttonStyle(.chiffresSecondary)
             }
 
             Button(role: .destructive) {
@@ -210,7 +313,7 @@ struct ExpenseInspectorPane: View {
                         .labelsHidden()
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
-                labeledField("Amount (CHF)") {
+                labeledField("Amount (\(accountCurrencyCode))") {
                     TextField("0.00", text: $amountText)
                         .textFieldStyle(.roundedBorder)
                         .monospacedDigit()
@@ -237,7 +340,7 @@ struct ExpenseInspectorPane: View {
                 .font(.caption.weight(.semibold))
                 .foregroundStyle(.secondary)
 
-            HStack(spacing: 12) {
+            HStack(alignment: .bottom, spacing: 8) {
                 labeledField("Original Amount") {
                     TextField("0.00", text: $originalAmountText)
                         .textFieldStyle(.roundedBorder)
@@ -246,8 +349,36 @@ struct ExpenseInspectorPane: View {
                 labeledField("Currency") {
                     TextField("EUR / USD", text: $originalCurrency)
                         .textFieldStyle(.roundedBorder)
-                        .frame(width: 96)
+                        .frame(width: 74)
                 }
+                Button {
+                    calculateForeignAmount()
+                } label: {
+                    if isCalculatingFX {
+                        HStack(spacing: 5) {
+                            ProgressView()
+                                .controlSize(.mini)
+                            Text("Calculate")
+                        }
+                    } else {
+                        Label("Calculate", systemImage: "arrow.triangle.2.circlepath")
+                    }
+                }
+                .buttonStyle(.chiffresSecondaryCompact)
+                .fixedSize()
+                .disabled(!canCalculateFX)
+                .help("Fill Amount (\(accountCurrencyCode)) using the daily average rate for \(SwissFormat.date(date))")
+            }
+
+            if let fxErrorMessage {
+                Text(fxErrorMessage)
+                    .font(.caption2)
+                    .foregroundStyle(ChiffresTheme.critical)
+            } else if let quote = lastFXQuote {
+                Text("1 \(quote.baseCurrency) = \(quote.formattedRate) \(quote.targetCurrency) · \(SwissFormat.date(quote.rateDate))")
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+                    .monospacedDigit()
             }
         }
         .padding(14)
@@ -379,9 +510,93 @@ struct ExpenseInspectorPane: View {
         }
     }
 
-    private func save(newStatus: ExpenseStatus) {
-        guard let store = appState.store else { return }
-        var updated = expense
+    private func calculateForeignAmount() {
+        let origAmount = Decimal.parse(originalAmountText)
+        guard origAmount > 0 else {
+            fxErrorMessage = DailyExchangeRateError.invalidAmount.localizedDescription
+            return
+        }
+
+        fxCalculationTask?.cancel()
+        isCalculatingFX = true
+        fxErrorMessage = nil
+
+        let rawCurrency = originalCurrency
+        let targetCurrency = accountCurrencyCode
+        let txDate = date
+
+        fxCalculationTask = Task {
+            do {
+                let quote = try await DailyExchangeRateService.shared.fetchDailyRate(
+                    from: rawCurrency,
+                    to: targetCurrency,
+                    on: txDate
+                )
+                guard !Task.isCancelled else { return }
+                originalCurrency = quote.baseCurrency
+                amountText = quote.formattedConvertedAmount(origAmount)
+                lastFXQuote = quote
+                isCalculatingFX = false
+            } catch is CancellationError {
+                return
+            } catch {
+                guard !Task.isCancelled else { return }
+                fxErrorMessage = error.localizedDescription
+                isCalculatingFX = false
+            }
+        }
+    }
+
+    private func scheduleAutoSave() {
+        guard !isDeleted, isDirty else { return }
+        guard canAutoSaveCurrentState else {
+            autoSaveTask?.cancel()
+            autoSaveTask = nil
+            isAutoSaving = false
+            return
+        }
+        isAutoSaving = true
+        autoSaveTask?.cancel()
+        autoSaveTask = Task {
+            try? await Task.sleep(for: .milliseconds(450))
+            guard !Task.isCancelled else { return }
+            await MainActor.run {
+                save(newStatus: status, showToast: false)
+            }
+        }
+    }
+
+    private func flushAutoSave() {
+        autoSaveTask?.cancel()
+        autoSaveTask = nil
+        guard !isDeleted else {
+            isAutoSaving = false
+            return
+        }
+        if (isAutoSaving || isDirty) && canAutoSaveCurrentState {
+            save(newStatus: status, showToast: false)
+        } else {
+            isAutoSaving = false
+        }
+    }
+
+    private func save(newStatus: ExpenseStatus, showToast: Bool = true) {
+        autoSaveTask?.cancel()
+        autoSaveTask = nil
+        guard !isDeleted,
+              let store = appState.store,
+              appState.expenses.contains(where: { $0.id == expense.id })
+        else {
+            isAutoSaving = false
+            return
+        }
+        if newStatus == .complete && !canMarkReviewed {
+            isAutoSaving = false
+            return
+        }
+
+        let wasPending = lastSavedExpense.needsReview
+        var updated = lastSavedExpense
         updated.expenseDate = date
         updated.label = label.trimmingCharacters(in: .whitespacesAndNewlines)
         updated.categoryId = categoryId
@@ -395,20 +610,29 @@ struct ExpenseInspectorPane: View {
 
         do {
             try store.saveExpense(updated)
+            lastSavedExpense = updated
             status = newStatus
+            isAutoSaving = false
             appState.reloadAll()
-            if expense.needsReview && newStatus == .complete {
+            if wasPending && newStatus == .complete {
                 appState.showToast("Marked Reviewed")
                 onMarkedReviewed(updated.id)
-            } else {
-                appState.showToast(newStatus == .needsReview ? "Saved to Pending" : "Saved changes")
+            } else if showToast {
+                appState.showToast(!wasPending && newStatus == .needsReview ? "Moved to Pending" : "Saved changes")
             }
         } catch {
+            isAutoSaving = false
             appState.errorAlertMessage = error.localizedDescription
         }
     }
 
     private func deleteCurrentExpense() {
+        isDeleted = true
+        autoSaveTask?.cancel()
+        autoSaveTask = nil
+        isAutoSaving = false
+        fxCalculationTask?.cancel()
+        fxCalculationTask = nil
         let id = expense.id
         try? appState.store?.deleteExpense(id: id)
         appState.reloadAll()

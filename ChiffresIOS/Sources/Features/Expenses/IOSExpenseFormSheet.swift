@@ -20,6 +20,10 @@ struct IOSExpenseFormSheet: View {
     @State private var extractedFromQR: Bool = false
     @State private var showFullPDFPreview: Bool = false
     @State private var previewPDFData: Data?
+    @State private var isCalculatingFX: Bool = false
+    @State private var lastFXQuote: DailyExchangeRateQuote?
+    @State private var fxErrorMessage: String?
+    @State private var fxCalculationTask: Task<Void, Never>?
 
     init(existingExpense: Expense? = nil, capturedPayload: CapturedReceiptPayload? = nil) {
         self.existingExpense = existingExpense
@@ -35,6 +39,17 @@ struct IOSExpenseFormSheet: View {
     }
 
     private var activeCategories: [ExpenseCategory] { appState.expenseCategories.filter { !$0.archived } }
+
+    private var accountCurrencyCode: String {
+        let code = appState.profile.defaultCurrencyCode.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
+        return code.isEmpty ? "CHF" : code
+    }
+
+    private var canCalculateFX: Bool {
+        Decimal.parse(originalAmountText) > 0
+            && !originalCurrency.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            && !isCalculatingFX
+    }
 
     private var canMarkReviewed: Bool {
         !label.trimmingCharacters(in: .whitespaces).isEmpty && Decimal.parse(amountCHFText) > 0
@@ -82,23 +97,44 @@ struct IOSExpenseFormSheet: View {
                         ForEach(activeCategories) { Text($0.name).tag($0.id) }
                     }
                     HStack {
-                        Text("CHF").foregroundStyle(.secondary)
+                        Text(accountCurrencyCode).foregroundStyle(.secondary)
                         TextField("0.00", text: $amountCHFText).keyboardType(.decimalPad)
                     }
                 }
 
                 Section {
-                    HStack {
+                    HStack(spacing: 8) {
                         TextField("Original Amount", text: $originalAmountText).keyboardType(.decimalPad)
                         Divider()
                         TextField("EUR / USD", text: $originalCurrency)
-                            .textInputAutocapitalization(.characters).frame(width: 88)
+                            .textInputAutocapitalization(.characters)
+                            .frame(width: 70)
+                        Button {
+                            calculateForeignAmount()
+                        } label: {
+                            if isCalculatingFX {
+                                ProgressView()
+                                    .controlSize(.small)
+                            } else {
+                                Text("Calculate")
+                            }
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                        .tint(ChiffresTheme.inkPrimary)
+                        .disabled(!canCalculateFX)
                     }
                 } header: {
                     Text("Foreign Currency (Optional)")
                 } footer: {
-                    if !originalCurrency.trimmingCharacters(in: .whitespaces).isEmpty && Decimal.parse(amountCHFText) <= 0 {
-                        Text("Enter the CHF equivalent above to save as complete, or tap Later to review on Mac.")
+                    if let fxErrorMessage {
+                        Text(fxErrorMessage)
+                            .foregroundStyle(ChiffresTheme.critical)
+                    } else if let quote = lastFXQuote {
+                        Text("1 \(quote.baseCurrency) = \(quote.formattedRate) \(quote.targetCurrency) · \(SwissFormat.date(quote.rateDate))")
+                            .monospacedDigit()
+                    } else if !originalCurrency.trimmingCharacters(in: .whitespaces).isEmpty && Decimal.parse(amountCHFText) <= 0 {
+                        Text("Tap Calculate or enter the \(accountCurrencyCode) equivalent above to save as complete, or tap Later to review on Mac.")
                     }
                 }
 
@@ -164,6 +200,21 @@ struct IOSExpenseFormSheet: View {
                 }
             }
             .task { await prepareInitialData() }
+            .onDisappear {
+                fxCalculationTask?.cancel()
+                fxCalculationTask = nil
+            }
+            .onChange(of: date) { _, _ in
+                fxErrorMessage = nil
+                lastFXQuote = nil
+            }
+            .onChange(of: originalAmountText) { _, _ in
+                fxErrorMessage = nil
+            }
+            .onChange(of: originalCurrency) { _, _ in
+                fxErrorMessage = nil
+                lastFXQuote = nil
+            }
         }
     }
 }
@@ -206,6 +257,43 @@ private extension IOSExpenseFormSheet {
             previewPDFData = await Task.detached(priority: .userInitiated) {
                 IOSPackageCoordinator.readFileData(relativePath: relPath, in: pkgURL)
             }.value
+        }
+    }
+
+    func calculateForeignAmount() {
+        let origAmount = Decimal.parse(originalAmountText)
+        guard origAmount > 0 else {
+            fxErrorMessage = DailyExchangeRateError.invalidAmount.localizedDescription
+            return
+        }
+
+        fxCalculationTask?.cancel()
+        isCalculatingFX = true
+        fxErrorMessage = nil
+
+        let rawCurrency = originalCurrency
+        let targetCurrency = accountCurrencyCode
+        let txDate = date
+
+        fxCalculationTask = Task {
+            do {
+                let quote = try await DailyExchangeRateService.shared.fetchDailyRate(
+                    from: rawCurrency,
+                    to: targetCurrency,
+                    on: txDate
+                )
+                guard !Task.isCancelled else { return }
+                originalCurrency = quote.baseCurrency
+                amountCHFText = quote.formattedConvertedAmount(origAmount)
+                lastFXQuote = quote
+                isCalculatingFX = false
+            } catch is CancellationError {
+                return
+            } catch {
+                guard !Task.isCancelled else { return }
+                fxErrorMessage = error.localizedDescription
+                isCalculatingFX = false
+            }
         }
     }
 
