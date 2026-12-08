@@ -218,13 +218,13 @@ struct ExpenseInspectorPane: View {
             }
 
             labeledField("Category") {
-                Picker("", selection: $categoryId) {
-                    ForEach(appState.expenseCategories.filter { !$0.archived }) { cat in
-                        Text(cat.name).tag(cat.id)
-                    }
-                }
-                .labelsHidden()
-                .frame(maxWidth: .infinity, alignment: .leading)
+                ChiffresMenuPicker(
+                    selection: $categoryId,
+                    options: appState.expenseCategories
+                        .filter { !$0.archived }
+                        .map { ($0.id, $0.name) },
+                    placeholder: "Select Category"
+                )
             }
         }
         .padding(14)

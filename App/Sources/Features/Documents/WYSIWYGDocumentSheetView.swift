@@ -246,7 +246,7 @@ struct WYSIWYGDocumentSheetView: View {
             Image(systemName: "lock.fill")
                 .font(.caption)
                 .foregroundStyle(ChiffresTheme.inkSecondary)
-            Text("This \(doc.kind.displayName.lowercased()) is locked because it was finalized. Unlock to edit.")
+            Text("Sent & protected from accidental edits. Unlock to modify.")
                 .font(.caption)
                 .foregroundStyle(ChiffresTheme.inkSecondary)
             Spacer()

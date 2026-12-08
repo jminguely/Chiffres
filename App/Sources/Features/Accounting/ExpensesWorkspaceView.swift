@@ -249,13 +249,14 @@ struct ExpensesWorkspaceView: View {
                     DatePicker("", selection: $quickDate, displayedComponents: .date)
                         .labelsHidden()
                         .controlSize(.small)
-                    Picker("", selection: $quickCategoryId) {
-                        ForEach(appState.expenseCategories.filter { !$0.archived }) { cat in
-                            Text(cat.name).tag(cat.id)
-                        }
-                    }
-                    .labelsHidden()
-                    .controlSize(.small)
+                    ChiffresMenuPicker(
+                        selection: $quickCategoryId,
+                        options: appState.expenseCategories
+                            .filter { !$0.archived }
+                            .map { ($0.id, $0.name) },
+                        placeholder: "Category",
+                        compact: true
+                    )
                 }
             }
             .padding(.horizontal, 12)

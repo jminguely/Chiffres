@@ -419,77 +419,55 @@ struct LayoutEditorView: View {
     // MARK: - Unified 44pt Studio Header Bar (Center + Inspector)
 
     private func studioHeaderBar(mode: StudioTargetMode) -> some View {
-        HStack(spacing: 10) {
-            // Active Layout Name + Mode Switch
+        StudioTopBar {
+            Text(draftName.isEmpty ? "Untitled Layout" : draftName)
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(ChiffresTheme.inkPrimary)
+                .lineLimit(1)
+        } center: {
+            Picker("Mode", selection: $centerMode) {
+                ForEach(CenterViewMode.allCases) { m in
+                    Text(m.rawValue).tag(m)
+                }
+            }
+            .labelsHidden()
+            .pickerStyle(.segmented)
+        } trailing: {
             HStack(spacing: 8) {
-                Text(draftName.isEmpty ? "Untitled Layout" : draftName)
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(ChiffresTheme.inkPrimary)
-                    .lineLimit(1)
+                if mode.isVoucher {
+                    Picker("Sample", selection: $previewVoucherType) {
+                        Text("Service").tag(VoucherType.service)
+                        Text("Amount").tag(VoucherType.amount)
+                    }
+                    .labelsHidden()
+                    .pickerStyle(.segmented)
+                    .fixedSize()
+                }
 
-                Picker("Mode", selection: $centerMode) {
-                    ForEach(CenterViewMode.allCases) { m in
-                        Text(m.rawValue).tag(m)
+                Picker("Language", selection: $previewLanguage) {
+                    ForEach(DocumentLanguage.allCases) { lang in
+                        Text(lang.rawValue.uppercased()).tag(lang)
                     }
                 }
                 .labelsHidden()
                 .pickerStyle(.segmented)
                 .fixedSize()
+
+                Divider().frame(height: 16)
+
+                Button("Duplicate") { duplicateActiveLayout() }
+                    .buttonStyle(.chiffresSecondaryCompact)
+                    .fixedSize()
+
+                AutosaveStatusPill(isSaving: isAutoSaving)
+
+                Button("") { saveActiveLayout(showToast: true) }
+                    .keyboardShortcut("s", modifiers: .command)
+                    .frame(width: 0, height: 0)
+                    .opacity(0)
+                    .accessibilityHidden(true)
             }
-
-            Spacer(minLength: 8)
-
-            // Preview Sample & Language Switchers
-            if mode.isVoucher {
-                Picker("Sample", selection: $previewVoucherType) {
-                    Text("Service").tag(VoucherType.service)
-                    Text("Amount").tag(VoucherType.amount)
-                }
-                .labelsHidden()
-                .pickerStyle(.segmented)
-                .fixedSize()
-            }
-
-            Picker("Language", selection: $previewLanguage) {
-                ForEach(DocumentLanguage.allCases) { lang in
-                    Text(lang.rawValue.uppercased()).tag(lang)
-                }
-            }
-            .labelsHidden()
-            .pickerStyle(.segmented)
-            .fixedSize()
-
-            Divider().frame(height: 16)
-
-            // Auto-Save status & Duplicate
-            Button("Duplicate") { duplicateActiveLayout() }
-                .buttonStyle(.chiffresSecondaryCompact)
-                .fixedSize()
-
-            HStack(spacing: 4) {
-                Circle()
-                    .fill(isAutoSaving ? ChiffresTheme.warning : ChiffresTheme.positive)
-                    .frame(width: 5.5, height: 5.5)
-                Text(isAutoSaving ? "Saving…" : "Saved")
-                    .font(.caption.weight(.medium))
-                    .foregroundStyle(ChiffresTheme.inkSecondary)
-            }
-            .padding(.horizontal, 8)
-            .padding(.vertical, 4)
-            .background(ChiffresTheme.surfaceSubtle, in: Capsule())
-            .fixedSize()
-            .help("Changes are saved automatically (⌘S to save immediately)")
-
-            // Hidden ⌘S shortcut for instant flush
-            Button("") { saveActiveLayout(showToast: true) }
-                .keyboardShortcut("s", modifiers: .command)
-                .frame(width: 0, height: 0)
-                .opacity(0)
-                .accessibilityHidden(true)
         }
-        .padding(.horizontal, 14)
-        .frame(height: 44)
-        .background(ChiffresTheme.surface)
     }
 
     // MARK: - Center Studio Pane (Canvas Tool Strip + Interactive Canvas ↔ PDF Preview)

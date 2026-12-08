@@ -177,12 +177,13 @@ struct SettingsView: View {
                                     Toggle("Include paid vouchers in Dashboard revenue & annual Grand Livre", isOn: $draftProfile.includeVouchersInAccounting)
                                 }
                                 LabeledContent("Default Layout") {
-                                    Picker("", selection: $draftProfile.defaultVoucherLayoutId) {
-                                        ForEach(appState.voucherLayouts.filter { !$0.archived }) { vl in
-                                            Text(vl.name).tag(Optional(vl.id))
-                                        }
-                                    }
-                                    .labelsHidden()
+                                    ChiffresMenuPicker(
+                                        selection: $draftProfile.defaultVoucherLayoutId,
+                                        options: appState.voucherLayouts
+                                            .filter { !$0.archived }
+                                            .map { (Optional($0.id), $0.name) },
+                                        placeholder: "Default Layout"
+                                    )
                                 }
                             }
                             GridRow {

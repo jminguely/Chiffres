@@ -684,18 +684,19 @@ struct ClientsAndProjectsView: View {
             EditorSection("Billing Defaults") {
                 HStack(alignment: .top, spacing: 16) {
                     EditorField("Currency") {
-                        Picker("", selection: binding(\.defaultCurrencyCode)) {
-                            ForEach(appState.currencies) { cur in Text(cur.code).tag(cur.code) }
-                        }
-                        .labelsHidden()
+                        ChiffresMenuPicker(
+                            selection: binding(\.defaultCurrencyCode),
+                            options: appState.currencies.map { ($0.code, $0.code) },
+                            placeholder: "CHF"
+                        )
                     }
                     .frame(width: 120)
 
                     EditorField("Language") {
-                        Picker("", selection: binding(\.defaultLanguage)) {
-                            ForEach(DocumentLanguage.allCases) { l in Text(l.displayName).tag(l) }
-                        }
-                        .labelsHidden()
+                        ChiffresMenuPicker(
+                            selection: binding(\.defaultLanguage),
+                            options: DocumentLanguage.allCases.map { ($0, $0.displayName) }
+                        )
                     }
                     .frame(width: 150)
 

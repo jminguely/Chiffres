@@ -236,14 +236,11 @@ struct RecurringTemplatesView: View {
                 TextField("Search name, client, project...", text: $searchText)
                     .textFieldStyle(.roundedBorder)
 
-                Picker("Filter", selection: $statusFilter) {
-                    ForEach(FilterOption.allCases) { opt in
-                        Text(opt.rawValue).tag(opt)
-                    }
-                }
-                .labelsHidden()
-                .pickerStyle(.menu)
-                .frame(maxWidth: .infinity, alignment: .leading)
+                ChiffresMenuPicker(
+                    selection: $statusFilter,
+                    options: FilterOption.allCases.map { ($0, $0.rawValue) },
+                    compact: true
+                )
             }
             .padding(14)
 
@@ -421,99 +418,91 @@ struct RecurringTemplatesView: View {
     private func topToolbar(for tmpl: RecurringTemplate, linkedCount: Int) -> some View {
         let isDueNow = tmpl.isActive && tmpl.nextDueDate <= Date()
 
-        return HStack(spacing: 10) {
+        return StudioTopBar {
             HStack(spacing: 8) {
                 Text(tmpl.name.isEmpty ? "Recurring Template" : tmpl.name)
                     .font(.subheadline.weight(.semibold))
                     .foregroundStyle(ChiffresTheme.inkPrimary)
                     .lineLimit(1)
 
-                Text(tmpl.isActive ? (isDueNow ? "Due" : "Active") : "Paused")
-                    .font(.caption2.weight(.semibold))
-                    .foregroundStyle(isDueNow ? ChiffresTheme.warning : ChiffresTheme.inkSecondary)
-                    .padding(.horizontal, 7)
-                    .padding(.vertical, 2.5)
+                Menu {
+                    Button(tmpl.isActive ? "Pause Schedule" : "Resume Schedule") {
+                        draft?.isActive.toggle()
+                    }
+                } label: {
+                    HStack(spacing: 5) {
+                        Circle()
+                            .fill(tmpl.isActive ? (isDueNow ? ChiffresTheme.warning : ChiffresTheme.positive) : ChiffresTheme.inkTertiary)
+                            .frame(width: 5.5, height: 5.5)
+                        Text(tmpl.isActive ? (isDueNow ? "Due" : "Active") : "Paused")
+                            .font(.system(size: 11, weight: .medium))
+                            .foregroundStyle(isDueNow ? ChiffresTheme.warning : ChiffresTheme.inkSecondary)
+                    }
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 3)
                     .background(ChiffresTheme.surfaceSubtle, in: Capsule())
                     .overlay(
                         Capsule()
                             .strokeBorder(isDueNow ? ChiffresTheme.warning.opacity(0.35) : ChiffresTheme.hairline, lineWidth: 0.75)
                     )
-
-                Picker("View Mode", selection: $viewMode) {
-                    ForEach(EditorViewMode.allCases) { m in
-                        if m == .history && linkedCount > 0 {
-                            Text("History (\(linkedCount))").tag(m)
-                        } else {
-                            Text(m.rawValue).tag(m)
-                        }
+                }
+                .menuStyle(.borderlessButton)
+                .menuIndicator(.hidden)
+                .fixedSize()
+                .help("Click to pause or resume this recurring schedule")
+            }
+        } center: {
+            Picker("View Mode", selection: $viewMode) {
+                ForEach(EditorViewMode.allCases) { m in
+                    if m == .history && linkedCount > 0 {
+                        Text("History (\(linkedCount))").tag(m)
+                    } else {
+                        Text(m.rawValue).tag(m)
                     }
                 }
-                .labelsHidden()
-                .pickerStyle(.segmented)
+            }
+            .labelsHidden()
+            .pickerStyle(.segmented)
+        } trailing: {
+            HStack(spacing: 8) {
+                AutosaveStatusPill(isSaving: isAutoSaving)
+
+                Button("") { saveDraft(showToast: true) }
+                    .keyboardShortcut("s", modifiers: .command)
+                    .frame(width: 0, height: 0)
+                    .opacity(0)
+                    .accessibilityHidden(true)
+
+                Button {
+                    generateNow(tmpl.id)
+                } label: {
+                    Label("Generate Draft Now", systemImage: "doc.badge.plus")
+                }
+                .buttonStyle(.chiffresPrimaryCompact)
                 .fixedSize()
-            }
 
-            Spacer()
-
-            // Autosave indicator pill + hidden ⌘S flush
-            HStack(spacing: 4) {
-                Circle()
-                    .fill(isAutoSaving ? ChiffresTheme.warning : ChiffresTheme.positive)
-                    .frame(width: 5.5, height: 5.5)
-                Text(isAutoSaving ? "Saving…" : "Saved")
-                    .font(.caption.weight(.medium))
-                    .foregroundStyle(ChiffresTheme.inkSecondary)
-            }
-            .padding(.horizontal, 8)
-            .padding(.vertical, 4)
-            .background(ChiffresTheme.surfaceSubtle, in: Capsule())
-            .fixedSize()
-            .help("Changes are saved automatically (⌘S to save immediately)")
-
-            Button("") { saveDraft(showToast: true) }
-                .keyboardShortcut("s", modifiers: .command)
-                .frame(width: 0, height: 0)
-                .opacity(0)
-                .accessibilityHidden(true)
-
-            Button {
-                generateNow(tmpl.id)
-            } label: {
-                Label("Generate Draft Now", systemImage: "doc.badge.plus")
-            }
-            .buttonStyle(.chiffresPrimaryCompact)
-            .fixedSize()
-
-            Menu("More") {
-                Button(tmpl.isActive ? "Pause Schedule" : "Resume Schedule") {
-                    draft?.isActive.toggle()
+                CompactEllipsisMenu {
+                    Button(tmpl.isActive ? "Pause Schedule" : "Resume Schedule") {
+                        draft?.isActive.toggle()
+                    }
+                    Button("Copy All Lines") { copyAllLines() }
+                        .disabled(calculation(for: tmpl).topLevelLines.isEmpty)
+                    Button("Duplicate Schedule") { duplicateTemplate(tmpl) }
+                    Divider()
+                    Button("Delete Schedule…", role: .destructive) {
+                        templatePendingDelete = tmpl
+                    }
                 }
-                Button("Copy All Lines") { copyAllLines() }
-                    .disabled(calculation(for: tmpl).topLevelLines.isEmpty)
-                Button("Duplicate Schedule") { duplicateTemplate(tmpl) }
-                Divider()
-                Button("Delete Schedule…", role: .destructive) {
-                    templatePendingDelete = tmpl
-                }
-            }
-            .menuStyle(.borderlessButton)
-            .padding(.horizontal, 10)
-            .padding(.vertical, 5.5)
-            .background(ChiffresTheme.surface, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(ChiffresTheme.hairline, lineWidth: 1))
-            .fixedSize()
 
-            Button {
-                showInspector.toggle()
-            } label: {
-                Image(systemName: "sidebar.right")
+                Button {
+                    showInspector.toggle()
+                } label: {
+                    Image(systemName: "sidebar.right")
+                }
+                .buttonStyle(.chiffresGhost(active: showInspector))
+                .help("Toggle Schedule Inspector")
             }
-            .buttonStyle(.chiffresGhost(active: showInspector))
-            .help("Toggle Schedule Inspector")
         }
-        .padding(.horizontal, 14)
-        .frame(height: 44)
-        .background(ChiffresTheme.surface)
     }
 
     @ViewBuilder
@@ -835,39 +824,46 @@ struct RecurringTemplatesView: View {
         let overdueCount = openInvoices.filter { $0.isOverdue() }.count
 
         let filteredProjects = appState.projects.filter { $0.clientId == tmpl.clientId && (!$0.archived || $0.id == tmpl.projectId) }
+        let intervalOptions: [(RecurringInterval, String)] = RecurringInterval.allCases.map { ($0, $0.displayName) }
+        let clientOptions: [(String, String)] = appState.clients
+            .filter { !$0.archived || $0.id == tmpl.clientId }
+            .map { ($0.id, $0.displayName) }
+        let projectOptions: [(String?, String)] = [(nil, "— None —")] + filteredProjects.map { (Optional($0.id), $0.name) }
+        let layoutOptions: [(String?, String)] = [(nil, "Default")] + matchingInvoiceLayouts.map { (Optional($0.id), $0.name) }
+        let currencyOptions: [(String, String)] = appState.currencies.map { ($0.code, $0.code) }
+        let payMethodOptions: [(String?, String)] = [(nil, "Default")] + appState.paymentMethods.map { (Optional($0.id), $0.name) }
 
         return ScrollView {
-            VStack(alignment: .leading, spacing: 14) {
-                GroupBox("Schedule") {
-                    VStack(alignment: .leading, spacing: 10) {
-                        inspectorField("Template Name") {
-                            TextField("Annual Hosting", text: binding(\.name))
-                                .textFieldStyle(.roundedBorder)
-                        }
-                        inspectorField("Interval") {
-                            Picker("", selection: binding(\.interval)) {
-                                ForEach(RecurringInterval.allCases) { i in
-                                    Text(i.displayName).tag(i)
-                                }
-                            }
+            VStack(alignment: .leading, spacing: 0) {
+                InspectorSection(title: "Schedule", showTopDivider: false) {
+                    InspectorRow(label: "Name") {
+                        TextField("Annual Hosting", text: binding(\.name))
+                            .textFieldStyle(.roundedBorder)
+                    }
+                    InspectorRow(label: "Interval") {
+                        ChiffresMenuPicker(
+                            selection: binding(\.interval),
+                            options: intervalOptions,
+                            placeholder: "Yearly"
+                        )
+                    }
+                    InspectorRow(label: "Next Due") {
+                        DatePicker("", selection: binding(\.nextDueDate), displayedComponents: .date)
                             .labelsHidden()
-                            .frame(maxWidth: .infinity)
-                        }
-                        inspectorField("Next Due Date") {
-                            DatePicker("", selection: binding(\.nextDueDate), displayedComponents: .date)
-                                .labelsHidden()
-                                .controlSize(.small)
-                        }
-                        Toggle("Renewal reminders", isOn: binding(\.isActive))
+                            .controlSize(.small)
+                    }
+                    InspectorRow(label: "Reminders") {
+                        Toggle("", isOn: binding(\.isActive))
+                            .labelsHidden()
                             .toggleStyle(.switch)
                             .controlSize(.small)
                     }
                 }
 
-                GroupBox("Client & Project") {
-                    VStack(alignment: .leading, spacing: 10) {
-                        inspectorField("Client") {
-                            Picker("", selection: Binding(
+                InspectorSection(title: "Client & Project") {
+                    InspectorRow(label: "Client") {
+                        ChiffresMenuPicker(
+                            selection: Binding(
                                 get: { draft?.clientId ?? tmpl.clientId },
                                 set: { newCid in
                                     draft?.clientId = newCid
@@ -877,91 +873,67 @@ struct RecurringTemplatesView: View {
                                         draft?.projectId = nil
                                     }
                                 }
-                            )) {
-                                ForEach(appState.clients.filter { !$0.archived || $0.id == tmpl.clientId }) { c in
-                                    Text(c.displayName).tag(c.id)
-                                }
-                            }
-                            .labelsHidden()
-                            .frame(maxWidth: .infinity)
-                        }
-                        inspectorField("Project") {
-                            Picker("", selection: binding(\.projectId)) {
-                                Text("— None —").tag(String?.none)
-                                ForEach(filteredProjects) { p in
-                                    Text(p.name).tag(Optional(p.id))
-                                }
-                            }
-                            .labelsHidden()
-                            .frame(maxWidth: .infinity)
-                        }
-                        inspectorField("Invoice Title") {
-                            VStack(alignment: .leading, spacing: 3) {
-                                TextField("Hébergement {YYYY}", text: binding(\.invoiceTitle))
-                                    .textFieldStyle(.roundedBorder)
-                                Text("Use {YYYY} to auto-insert the billing year.")
-                                    .font(.caption2)
-                                    .foregroundStyle(ChiffresTheme.inkTertiary)
-                            }
+                            ),
+                            options: clientOptions
+                        )
+                    }
+                    InspectorRow(label: "Project") {
+                        ChiffresMenuPicker(
+                            selection: binding(\.projectId),
+                            options: projectOptions,
+                            placeholder: "— None —"
+                        )
+                    }
+                    InspectorRow(label: "Lead Title", alignment: .top) {
+                        VStack(alignment: .leading, spacing: 3) {
+                            TextField("Hébergement {YYYY}", text: binding(\.invoiceTitle))
+                                .textFieldStyle(.roundedBorder)
+                            Text("Use {YYYY} for the billing year.")
+                                .font(.caption2)
+                                .foregroundStyle(ChiffresTheme.inkTertiary)
                         }
                     }
                 }
 
-                GroupBox("Layout & Billing") {
-                    VStack(alignment: .leading, spacing: 10) {
-                        inspectorField("Layout") {
-                            Picker("", selection: binding(\.layoutId)) {
-                                Text("Default").tag(String?.none)
-                                ForEach(matchingInvoiceLayouts) { l in
-                                    Text(l.name).tag(Optional(l.id))
-                                }
-                            }
-                            .labelsHidden()
-                            .frame(maxWidth: .infinity)
-                        }
-                        inspectorField("Language") {
-                            Picker("", selection: binding(\.language)) {
-                                ForEach(DocumentLanguage.allCases) { lang in
-                                    Text(lang.rawValue.uppercased()).tag(lang)
-                                }
-                            }
-                            .labelsHidden()
-                            .pickerStyle(.segmented)
-                        }
-                        HStack(spacing: 8) {
-                            inspectorField("Currency") {
-                                Picker("", selection: binding(\.currencyCode)) {
-                                    ForEach(appState.currencies) { cur in
-                                        Text(cur.code).tag(cur.code)
-                                    }
-                                }
-                                .labelsHidden()
-                                .frame(maxWidth: .infinity)
-                            }
-                            inspectorField("Pay To") {
-                                Picker("", selection: binding(\.paymentMethodId)) {
-                                    Text("Default").tag(String?.none)
-                                    ForEach(appState.paymentMethods) { pm in
-                                        Text(pm.name).tag(Optional(pm.id))
-                                    }
-                                }
-                                .labelsHidden()
-                                .frame(maxWidth: .infinity)
+                InspectorSection(title: "Layout & Billing") {
+                    InspectorRow(label: "Layout") {
+                        ChiffresMenuPicker(
+                            selection: binding(\.layoutId),
+                            options: layoutOptions,
+                            placeholder: "Default"
+                        )
+                    }
+                    InspectorRow(label: "Language") {
+                        Picker("", selection: binding(\.language)) {
+                            ForEach(DocumentLanguage.allCases) { lang in
+                                Text(lang.rawValue.uppercased()).tag(lang)
                             }
                         }
-                        HStack {
-                            Text("Terms")
-                                .font(.caption)
-                                .foregroundStyle(ChiffresTheme.inkSecondary)
-                            Spacer()
-                            Stepper("\(tmpl.paymentDays) days", value: binding(\.paymentDays), in: 0...180)
-                                .font(.caption.monospacedDigit())
-                                .controlSize(.small)
-                        }
+                        .labelsHidden()
+                        .pickerStyle(.segmented)
+                    }
+                    InspectorRow(label: "Currency") {
+                        ChiffresMenuPicker(
+                            selection: binding(\.currencyCode),
+                            options: currencyOptions,
+                            placeholder: "CHF"
+                        )
+                    }
+                    InspectorRow(label: "Pay To") {
+                        ChiffresMenuPicker(
+                            selection: binding(\.paymentMethodId),
+                            options: payMethodOptions,
+                            placeholder: "Default"
+                        )
+                    }
+                    InspectorRow(label: "Terms") {
+                        Stepper("\(tmpl.paymentDays) days", value: binding(\.paymentDays), in: 0...180)
+                            .font(.caption.monospacedDigit())
+                            .controlSize(.small)
                     }
                 }
 
-                GroupBox("Billing History") {
+                InspectorSection(title: "Billing History") {
                     VStack(alignment: .leading, spacing: 8) {
                         HStack {
                             Text("Paid Total")
@@ -981,7 +953,6 @@ struct RecurringTemplatesView: View {
                                 .font(.caption.weight(.semibold).monospacedDigit())
                                 .foregroundStyle(overdueCount > 0 ? ChiffresTheme.critical : ChiffresTheme.inkPrimary)
                         }
-                        Divider()
                         Button {
                             viewMode = .history
                         } label: {
@@ -989,19 +960,12 @@ struct RecurringTemplatesView: View {
                                 .frame(maxWidth: .infinity)
                         }
                         .buttonStyle(.chiffresSecondaryCompact)
+                        .padding(.top, 2)
                     }
                 }
             }
-            .padding(14)
         }
-        .background(ChiffresTheme.canvas)
-    }
-
-    private func inspectorField<C: View>(_ label: LocalizedStringKey, @ViewBuilder content: () -> C) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text(label).font(.caption).foregroundStyle(ChiffresTheme.inkSecondary)
-            content().frame(maxWidth: .infinity, alignment: .leading)
-        }
+        .background(ChiffresTheme.surface)
     }
 
     // MARK: - Catalog Picker Sheet

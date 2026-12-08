@@ -79,18 +79,14 @@ struct DocumentsListView: View {
                     TextField("Search number, client, project...", text: $searchText)
                         .textFieldStyle(.roundedBorder)
 
-                    Picker("Filter", selection: $statusFilter) {
-                        ForEach(FilterOption.allCases) { opt in
-                            if opt == .overdue && kind == .estimate {
-                                EmptyView()
-                            } else {
-                                Text(opt.rawValue).tag(opt)
-                            }
-                        }
-                    }
-                    .labelsHidden()
-                    .pickerStyle(.menu)
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                    let filterOptions: [(FilterOption, String)] = FilterOption.allCases
+                        .filter { !($0 == .overdue && kind == .estimate) }
+                        .map { ($0, $0.rawValue) }
+                    ChiffresMenuPicker(
+                        selection: $statusFilter,
+                        options: filterOptions,
+                        compact: true
+                    )
                 }
                 .padding(14)
 
@@ -266,7 +262,7 @@ struct DocumentsListView: View {
 
         Menu {
             if doc.status == .draft {
-                Button("Finalize & Lock (Mark Sent)") {
+                Button("Mark as Sent") {
                     finalizeDocument(doc)
                 }
             }
@@ -340,7 +336,7 @@ struct DocumentsListView: View {
         do {
             _ = try store.markDocumentSent(documentId: doc.id, sentDate: Date(), pdfData: pdfData)
             appState.reloadAll()
-            appState.showToast("Finalized & locked \(doc.kind.displayName) \(doc.number)")
+            appState.showToast("Marked \(doc.kind.displayName) \(doc.number) as sent")
         } catch {
             appState.errorAlertMessage = error.localizedDescription
         }

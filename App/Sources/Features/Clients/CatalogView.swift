@@ -59,8 +59,12 @@ struct CatalogView: View {
                         TextField("Default Quantity", text: binding(\.quantity))
                         TextField("Unit (e.g. h, mois, empty)", text: binding(\.unit))
                         TextField("Unit Price", text: binding(\.unitPrice))
-                        Picker("Currency", selection: binding(\.currencyCode)) {
-                            ForEach(appState.currencies) { c in Text(c.code).tag(c.code) }
+                        LabeledContent("Currency") {
+                            ChiffresMenuPicker(
+                                selection: binding(\.currencyCode),
+                                options: appState.currencies.map { ($0.code, $0.code) },
+                                placeholder: "CHF"
+                            )
                         }
                         VStack(alignment: .leading, spacing: 6) {
                             HStack(spacing: 6) {

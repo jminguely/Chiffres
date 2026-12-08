@@ -346,3 +346,174 @@ struct ChiffresBrandMark: View {
         .accessibilityHidden(true)
     }
 }
+
+// MARK: - Shared Monochrome Controls & Studio Layout
+
+/// Full-width, left-aligned dropdown replacing floating/centered macOS `Picker` controls.
+struct ChiffresMenuPicker<SelectionValue: Hashable>: View {
+    @Binding var selection: SelectionValue
+    let options: [(SelectionValue, String)]
+    var placeholder: String = "—"
+    var compact: Bool = false
+    var maxLabelLines: Int = 1
+
+    @Environment(\.isEnabled) private var isEnabled
+    @State private var isHovered = false
+
+    private var selectedTitle: String {
+        options.first(where: { $0.0 == selection })?.1 ?? placeholder
+    }
+
+    var body: some View {
+        Menu {
+            ForEach(Array(options.enumerated()), id: \.offset) { _, opt in
+                Button {
+                    selection = opt.0
+                } label: {
+                    if opt.0 == selection {
+                        Label(opt.1, systemImage: "checkmark")
+                    } else {
+                        Text(opt.1)
+                    }
+                }
+            }
+        } label: {
+            HStack(spacing: 6) {
+                Text(selectedTitle)
+                    .font(compact ? .caption : .callout)
+                    .foregroundStyle(ChiffresTheme.inkPrimary)
+                    .lineLimit(maxLabelLines)
+                    .truncationMode(.tail)
+                Spacer(minLength: 4)
+                Image(systemName: "chevron.up.chevron.down")
+                    .font(.system(size: 9, weight: .semibold))
+                    .foregroundStyle(ChiffresTheme.inkTertiary)
+            }
+            .padding(.horizontal, 9)
+            .padding(.vertical, compact ? 4.5 : 5.5)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .contentShape(Rectangle())
+            .background(
+                (isHovered && isEnabled ? ChiffresTheme.surfaceSubtle.opacity(0.75) : ChiffresTheme.surface),
+                in: RoundedRectangle(cornerRadius: 6, style: .continuous)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    .strokeBorder(ChiffresTheme.hairline, lineWidth: 1)
+            )
+            .opacity(isEnabled ? 1.0 : 0.48)
+        }
+        .menuStyle(.borderlessButton)
+        .menuIndicator(.hidden)
+        .onHover { isHovered = $0 }
+    }
+}
+
+/// Flat hairline-separated section for Right Inspector sidebars (no nested cards).
+struct InspectorSection<Content: View>: View {
+    let title: String
+    var showTopDivider: Bool = true
+    @ViewBuilder var content: () -> Content
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            if showTopDivider {
+                Rectangle()
+                    .fill(ChiffresTheme.hairline)
+                    .frame(height: 1)
+            }
+            VStack(alignment: .leading, spacing: 10) {
+                Text(title)
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(ChiffresTheme.inkSecondary)
+                content()
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 12)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+}
+
+/// Aligned 2-column row inside a flat InspectorSection (fixed label leading · full-width control trailing).
+struct InspectorRow<Content: View>: View {
+    let label: String
+    var labelWidth: CGFloat = 76
+    var alignment: VerticalAlignment = .center
+    @ViewBuilder var content: () -> Content
+
+    var body: some View {
+        HStack(alignment: alignment, spacing: 8) {
+            Text(label)
+                .font(.caption)
+                .foregroundStyle(ChiffresTheme.inkSecondary)
+                .frame(width: labelWidth, alignment: .leading)
+            content()
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+}
+
+/// Unified 44pt 3-zone header bar across Document, Recurring, Layout, and Voucher editors.
+struct StudioTopBar<Leading: View, Center: View, Trailing: View>: View {
+    @ViewBuilder var leading: () -> Leading
+    @ViewBuilder var center: () -> Center
+    @ViewBuilder var trailing: () -> Trailing
+
+    var body: some View {
+        HStack(spacing: 12) {
+            leading()
+                .frame(maxWidth: .infinity, alignment: .leading)
+            center()
+                .fixedSize()
+            trailing()
+                .frame(maxWidth: .infinity, alignment: .trailing)
+        }
+        .padding(.horizontal, 14)
+        .frame(height: 44)
+        .background(ChiffresTheme.surface)
+    }
+}
+
+/// Shared autosave status pill (`• Saved` / `• Saving…`).
+struct AutosaveStatusPill: View {
+    let isSaving: Bool
+
+    var body: some View {
+        HStack(spacing: 4) {
+            Circle()
+                .fill(isSaving ? ChiffresTheme.warning : ChiffresTheme.positive)
+                .frame(width: 5.5, height: 5.5)
+            Text(isSaving ? "Saving…" : "Saved")
+                .font(.caption.weight(.medium))
+                .foregroundStyle(ChiffresTheme.inkSecondary)
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 4)
+        .background(ChiffresTheme.surfaceSubtle, in: Capsule())
+        .fixedSize()
+        .help("Changes are saved automatically (⌘S to save immediately)")
+    }
+}
+
+/// Quiet 28×26pt `⋯` overflow menu button for studio toolbars.
+struct CompactEllipsisMenu<Content: View>: View {
+    @ViewBuilder var content: () -> Content
+
+    var body: some View {
+        Menu {
+            content()
+        } label: {
+            Image(systemName: "ellipsis")
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(ChiffresTheme.inkSecondary)
+                .frame(width: 28, height: 26)
+                .contentShape(Rectangle())
+                .background(ChiffresTheme.surface, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous).strokeBorder(ChiffresTheme.hairline, lineWidth: 1))
+        }
+        .menuStyle(.borderlessButton)
+        .menuIndicator(.hidden)
+        .fixedSize()
+    }
+}

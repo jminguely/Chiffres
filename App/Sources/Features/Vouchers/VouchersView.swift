@@ -152,14 +152,11 @@ struct VouchersView: View {
                 TextField("Search code, buyer, recipient, service...", text: $searchText)
                     .textFieldStyle(.roundedBorder)
 
-                Picker("Filter", selection: $filter) {
-                    ForEach(VoucherFilter.allCases) { opt in
-                        Text(opt.rawValue).tag(opt)
-                    }
-                }
-                .labelsHidden()
-                .pickerStyle(.menu)
-                .frame(maxWidth: .infinity, alignment: .leading)
+                ChiffresMenuPicker(
+                    selection: $filter,
+                    options: VoucherFilter.allCases.map { ($0, $0.rawValue) },
+                    compact: true
+                )
             }
             .padding(14)
 
@@ -320,86 +317,88 @@ struct VouchersView: View {
     }
 
     private var detailToolbar: some View {
-        HStack(spacing: 10) {
+        Group {
             if let v = draft {
-                Text(v.code.isEmpty ? "Voucher" : v.code)
-                    .font(.title3.weight(.semibold).monospacedDigit())
-                VoucherStatusBadge(voucher: v)
-
-                Spacer()
-
-                if v.status == .pending {
-                    Button {
-                        draft?.status = .issued
-                        saveDraft()
-                    } label: {
-                        Label("Accept & Issue", systemImage: "checkmark.seal")
+                StudioTopBar {
+                    HStack(spacing: 8) {
+                        Text(v.code.isEmpty ? "Voucher" : v.code)
+                            .font(.subheadline.weight(.semibold).monospacedDigit())
+                            .foregroundStyle(ChiffresTheme.inkPrimary)
+                        VoucherStatusBadge(voucher: v)
                     }
-                    .buttonStyle(.chiffresPrimary)
-                }
+                } center: {
+                    EmptyView()
+                } trailing: {
+                    HStack(spacing: 8) {
+                        AutosaveStatusPill(isSaving: isAutoSaving)
 
-                Button {
-                    toggleDraftUsed()
-                } label: {
-                    Label(v.isUsed ? "Mark Unused" : "Mark Used", systemImage: v.isUsed ? "arrow.uturn.backward.circle" : "checkmark.circle.fill")
-                }
-                .buttonStyle(.bordered)
-                .tint(v.isUsed ? .secondary : .green)
+                        Button("") { saveDraft(silent: false) }
+                            .keyboardShortcut("s", modifiers: .command)
+                            .frame(width: 0, height: 0)
+                            .opacity(0)
+                            .accessibilityHidden(true)
 
-                HStack(spacing: 4) {
-                    Circle()
-                        .fill(isAutoSaving ? ChiffresTheme.warning : ChiffresTheme.positive)
-                        .frame(width: 5.5, height: 5.5)
-                    Text(isAutoSaving ? "Saving…" : "Saved")
-                        .font(.caption.weight(.medium))
-                        .foregroundStyle(ChiffresTheme.inkSecondary)
-                }
-                .padding(.horizontal, 8)
-                .padding(.vertical, 4)
-                .background(ChiffresTheme.surfaceSubtle, in: Capsule())
-                .fixedSize()
-                .help("Changes are saved automatically (⌘S to save immediately)")
+                        if v.status == .pending {
+                            Button {
+                                draft?.status = .issued
+                                saveDraft()
+                            } label: {
+                                Label("Accept & Issue", systemImage: "checkmark.seal")
+                            }
+                            .buttonStyle(.chiffresPrimaryCompact)
+                            .fixedSize()
+                        } else {
+                            Button {
+                                toggleDraftUsed()
+                            } label: {
+                                Label(v.isUsed ? "Mark Unused" : "Mark Used", systemImage: v.isUsed ? "arrow.uturn.backward.circle" : "checkmark.circle.fill")
+                            }
+                            .buttonStyle(.chiffresPrimaryCompact)
+                            .fixedSize()
+                        }
 
-                Button("") { saveDraft(silent: false) }
-                    .keyboardShortcut("s", modifiers: .command)
-                    .frame(width: 0, height: 0)
-                    .opacity(0)
-                    .accessibilityHidden(true)
+                        Button {
+                            saveDraft(silent: true)
+                            if let current = draft {
+                                appState.exportVoucherPDF(current)
+                            }
+                        } label: {
+                            Label("Export PDF", systemImage: "square.and.arrow.up")
+                        }
+                        .buttonStyle(.chiffresSecondaryCompact)
+                        .fixedSize()
+                        .keyboardShortcut("e", modifiers: .command)
 
-                Button {
-                    saveDraft(silent: true)
-                    if let current = draft {
-                        appState.exportVoucherPDF(current)
+                        CompactEllipsisMenu {
+                            if v.status == .pending {
+                                Button(v.isUsed ? "Mark Unused" : "Mark Used") {
+                                    toggleDraftUsed()
+                                }
+                            }
+                            Button("Mark Active (Issued)") {
+                                draft?.status = .issued
+                                draft?.redeemedAt = nil
+                                saveDraft()
+                            }
+                            Button("Mark Rejected / Refunded", role: .destructive) {
+                                draft?.status = .rejected
+                                saveDraft()
+                            }
+                            Divider()
+                            Button("Delete Voucher", role: .destructive) { deleteSelected() }
+                        }
+
+                        Button {
+                            showPDFPreview.toggle()
+                        } label: {
+                            Image(systemName: "sidebar.right")
+                        }
+                        .buttonStyle(.chiffresGhost(active: showPDFPreview))
+                        .help("Toggle Live Voucher PDF Preview")
                     }
-                } label: {
-                    Label("Export PDF", systemImage: "square.and.arrow.up")
                 }
-                .keyboardShortcut("e", modifiers: .command)
-
-                Menu("More") {
-                    Button("Mark Active (Issued)") {
-                        draft?.status = .issued
-                        draft?.redeemedAt = nil
-                        saveDraft()
-                    }
-                    Button("Mark Rejected / Refunded", role: .destructive) {
-                        draft?.status = .rejected
-                        saveDraft()
-                    }
-                    Divider()
-                    Button("Delete Voucher", role: .destructive) { deleteSelected() }
-                }
-
-                Toggle(isOn: $showPDFPreview) {
-                    Image(systemName: "sidebar.right")
-                }
-                .toggleStyle(.button)
-                .help("Toggle Live Voucher PDF Preview")
             }
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 10)
-        .background(.bar)
     }
 
     private var detailFormScroll: some View {
@@ -425,10 +424,10 @@ struct VouchersView: View {
                     EditorSection("Voucher") {
                         HStack(alignment: .top, spacing: 12) {
                             EditorField("Type") {
-                                Picker("", selection: binding(\.voucherType)) {
-                                    ForEach(VoucherType.allCases) { t in Text(t.displayName).tag(t) }
-                                }
-                                .labelsHidden()
+                                ChiffresMenuPicker(
+                                    selection: binding(\.voucherType),
+                                    options: VoucherType.allCases.map { ($0, $0.displayName) }
+                                )
                             }
                             EditorField("Value (CHF)") {
                                 TextField("100.00", text: binding(\.voucherValueCHF))
@@ -465,28 +464,30 @@ struct VouchersView: View {
 
                     EditorSection("People") {
                         EditorField("Linked Client") {
-                            Picker("", selection: Binding<String>(
-                                get: { draft?.clientId ?? "" },
-                                set: { newId in
-                                    let resolved = newId.isEmpty ? nil : newId
-                                    draft?.clientId = resolved
-                                    if let resolved, let client = appState.clients.first(where: { $0.id == resolved }) {
-                                        if (draft?.buyerName ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                                            draft?.buyerName = client.displayName
-                                        }
-                                        if (draft?.buyerEmail ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-                                           !client.email.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                                            draft?.buyerEmail = client.email
+                            let clientOptions: [(String, String)] = [("", "None (unlinked)")]
+                                + appState.clients
+                                    .filter { !$0.archived || $0.id == draft?.clientId }
+                                    .map { ($0.id, $0.displayName) }
+                            ChiffresMenuPicker(
+                                selection: Binding<String>(
+                                    get: { draft?.clientId ?? "" },
+                                    set: { newId in
+                                        let resolved = newId.isEmpty ? nil : newId
+                                        draft?.clientId = resolved
+                                        if let resolved, let client = appState.clients.first(where: { $0.id == resolved }) {
+                                            if (draft?.buyerName ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                                                draft?.buyerName = client.displayName
+                                            }
+                                            if (draft?.buyerEmail ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                                               !client.email.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                                                draft?.buyerEmail = client.email
+                                            }
                                         }
                                     }
-                                }
-                            )) {
-                                Text("None (unlinked)").tag("")
-                                ForEach(appState.clients.filter { !$0.archived || $0.id == draft?.clientId }) { client in
-                                    Text(client.displayName).tag(client.id)
-                                }
-                            }
-                            .labelsHidden()
+                                ),
+                                options: clientOptions,
+                                placeholder: "None (unlinked)"
+                            )
                         }
                         HStack(alignment: .top, spacing: 12) {
                             EditorField("For (recipient)") {
@@ -561,32 +562,33 @@ struct VouchersView: View {
                                     TextField("BC-2026-0001", text: binding(\.code)).textFieldStyle(.roundedBorder)
                                 }
                                 EditorField("Status") {
-                                    Picker("", selection: binding(\.status)) {
-                                        ForEach(VoucherStatus.allCases) { st in Text(st.displayName).tag(st) }
-                                    }
-                                    .labelsHidden()
+                                    ChiffresMenuPicker(
+                                        selection: binding(\.status),
+                                        options: VoucherStatus.allCases.map { ($0, $0.displayName) }
+                                    )
                                 }
                             }
                             HStack(alignment: .top, spacing: 12) {
                                 EditorField("Delivery") {
-                                    Picker("", selection: binding(\.deliveryType)) {
-                                        ForEach(VoucherDeliveryType.allCases) { d in Text(d.displayName).tag(d) }
-                                    }
-                                    .labelsHidden()
+                                    ChiffresMenuPicker(
+                                        selection: binding(\.deliveryType),
+                                        options: VoucherDeliveryType.allCases.map { ($0, $0.displayName) }
+                                    )
                                 }
                                 EditorField("Layout") {
-                                    Picker("", selection: binding(\.layoutId)) {
-                                        ForEach(appState.voucherLayouts.filter { !$0.archived }) { l in
-                                            Text(l.name).tag(Optional(l.id))
-                                        }
-                                    }
-                                    .labelsHidden()
+                                    ChiffresMenuPicker(
+                                        selection: binding(\.layoutId),
+                                        options: appState.voucherLayouts
+                                            .filter { !$0.archived }
+                                            .map { (Optional($0.id), $0.name) },
+                                        placeholder: "Default Layout"
+                                    )
                                 }
                                 EditorField("Language") {
-                                    Picker("", selection: binding(\.language)) {
-                                        ForEach(DocumentLanguage.allCases) { lang in Text(lang.displayName).tag(lang) }
-                                    }
-                                    .labelsHidden()
+                                    ChiffresMenuPicker(
+                                        selection: binding(\.language),
+                                        options: DocumentLanguage.allCases.map { ($0, $0.displayName) }
+                                    )
                                 }
                             }
                         }
