@@ -6,43 +6,28 @@ struct DocumentsListView: View {
     let kind: DocumentKind
 
     @State private var searchText: String = ""
-    @State private var statusFilter: FilterOption = .all
+    @State private var collapsedSections: Set<DocumentListSection>
     @State private var selectedDocId: String?
     @State private var docPendingDelete: Document?
+    @FocusState private var isSearchFocused: Bool
 
-    enum FilterOption: String, CaseIterable, Identifiable {
-        case all = "All"
-        case draft = "Draft"
-        case open = "Open / Sent"
-        case overdue = "Overdue"
-        case completed = "Paid / Validated"
-        case closed = "Declined / Cancelled"
-
-        var id: String { rawValue }
+    init(kind: DocumentKind) {
+        self.kind = kind
+        _collapsedSections = State(initialValue: DocumentListSection.defaultCollapsedSections(for: kind))
     }
 
-    private var filteredDocuments: [Document] {
-        appState.documents.filter { doc in
-            guard doc.kind == kind, !doc.archived else { return false }
-            switch statusFilter {
-            case .all: break
-            case .draft: guard doc.status == .draft else { return false }
-            case .open:
-                if kind == .invoice {
-                    guard (doc.status == .sent || doc.status == .partiallyPaid) && doc.balanceDecimal > 0 else { return false }
-                } else {
-                    guard doc.status == .sent else { return false }
-                }
-            case .overdue:
-                guard doc.isOverdue() else { return false }
-            case .completed:
-                if kind == .invoice { guard doc.status == .paid else { return false } }
-                else { guard doc.status == .validated else { return false } }
-            case .closed:
-                guard doc.status == .declined || doc.status == .cancelled || doc.status == .expired else { return false }
-            }
+    private var trimmedSearch: String {
+        searchText.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
 
-            let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+    private var isSearching: Bool {
+        !trimmedSearch.isEmpty
+    }
+
+    private var matchingDocuments: [Document] {
+        let query = trimmedSearch.lowercased()
+        return appState.documents.filter { doc in
+            guard doc.kind == kind, !doc.archived else { return false }
             if !query.isEmpty {
                 let cName = appState.clientName(for: doc.clientId).lowercased()
                 let pName = appState.projectName(for: doc.projectId).lowercased()
@@ -53,6 +38,31 @@ struct DocumentsListView: View {
         }
     }
 
+    private var groupedSections: [DocumentListGroup] {
+        Document.grouped(matchingDocuments, kind: kind)
+    }
+
+    private func isSectionExpanded(_ section: DocumentListSection) -> Bool {
+        isSearching || !collapsedSections.contains(section)
+    }
+
+    private func toggleSection(_ section: DocumentListSection) {
+        guard !isSearching else { return }
+        withAnimation(.easeOut(duration: 0.16)) {
+            if collapsedSections.contains(section) {
+                collapsedSections.remove(section)
+            } else {
+                collapsedSections.insert(section)
+            }
+        }
+    }
+
+    private func expandSection(containing docId: String) {
+        if let doc = appState.documents.first(where: { $0.id == docId && $0.kind == kind }) {
+            collapsedSections.remove(doc.listSection())
+        }
+    }
+
     var body: some View {
         ResizableSplitView(
             initialLeadingWidth: 300,
@@ -60,12 +70,12 @@ struct DocumentsListView: View {
             maxLeadingWidth: 400,
             minTrailingWidth: 540
         ) {
-            // Left: Filterable document list
+            // Left: Grouped collapsible document list
             VStack(spacing: 0) {
-                VStack(spacing: 8) {
+                VStack(spacing: 10) {
                     HStack {
                         Text(kind == .estimate ? "Estimates" : "Invoices")
-                            .font(.headline)
+                            .font(.system(size: 15, weight: .semibold))
                             .foregroundStyle(ChiffresTheme.inkPrimary)
                         Spacer()
                         Button {
@@ -76,101 +86,141 @@ struct DocumentsListView: View {
                         .buttonStyle(.chiffresPrimaryCompact)
                     }
 
-                    TextField("Search number, client, project...", text: $searchText)
-                        .textFieldStyle(.roundedBorder)
-
-                    let filterOptions: [(FilterOption, String)] = FilterOption.allCases
-                        .filter { !($0 == .overdue && kind == .estimate) }
-                        .map { ($0, $0.rawValue) }
-                    ChiffresMenuPicker(
-                        selection: $statusFilter,
-                        options: filterOptions,
-                        compact: true
+                    HStack(spacing: 6) {
+                        Image(systemName: "magnifyingglass")
+                            .font(.system(size: 11.5, weight: .medium))
+                            .foregroundStyle(ChiffresTheme.inkTertiary)
+                        TextField("Search number, client, project…", text: $searchText)
+                            .textFieldStyle(.plain)
+                            .font(.system(size: 12.5))
+                            .foregroundStyle(ChiffresTheme.inkPrimary)
+                            .focused($isSearchFocused)
+                            .focusEffectDisabled()
+                        if !searchText.isEmpty {
+                            Button {
+                                searchText = ""
+                            } label: {
+                                Image(systemName: "xmark.circle.fill")
+                                    .font(.system(size: 12))
+                                    .foregroundStyle(ChiffresTheme.inkTertiary)
+                            }
+                            .buttonStyle(.plain)
+                            .help("Clear search")
+                        }
+                    }
+                    .padding(.horizontal, 9)
+                    .padding(.vertical, 6)
+                    .background(
+                        ChiffresTheme.canvas,
+                        in: RoundedRectangle(cornerRadius: 7, style: .continuous)
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 7, style: .continuous)
+                            .strokeBorder(
+                                isSearchFocused ? ChiffresTheme.inkSecondary : ChiffresTheme.hairline,
+                                lineWidth: 1
+                            )
                     )
                 }
-                .padding(14)
+                .padding(.horizontal, 14)
+                .padding(.top, 12)
+                .padding(.bottom, 10)
 
                 Rectangle()
                     .fill(ChiffresTheme.hairline)
                     .frame(height: 1)
 
-                ScrollView {
-                    LazyVStack(spacing: 2) {
-                        ForEach(filteredDocuments) { doc in
-                            let isSelected = selectedDocId == doc.id
-                            VStack(alignment: .leading, spacing: 5) {
-                                HStack(spacing: 6) {
-                                    Text(doc.number.isEmpty ? "Draft" : doc.number)
-                                        .font(.system(size: 13.5, weight: .semibold).monospacedDigit())
-                                        .foregroundStyle(ChiffresTheme.inkPrimary)
-                                    if doc.isLocked {
-                                        Image(systemName: "lock.fill")
-                                            .font(.caption2)
-                                            .foregroundStyle(ChiffresTheme.inkTertiary)
-                                    }
-                                    Spacer()
-                                    Text(SwissFormat.amount(doc.totalDecimal, currency: doc.currencyCode))
-                                        .font(.system(size: 13, weight: .semibold).monospacedDigit())
-                                        .foregroundStyle(ChiffresTheme.inkPrimary)
-                                }
-                                Text(appState.clientName(for: doc.clientId))
-                                    .font(.system(size: 12.5, weight: .medium))
-                                    .foregroundStyle(ChiffresTheme.inkSecondary)
-                                    .lineLimit(1)
-                                let subtitle = [appState.projectName(for: doc.projectId), doc.title].filter { !$0.isEmpty }.joined(separator: " — ")
-                                if !subtitle.isEmpty {
-                                    Text(subtitle)
-                                        .font(.caption)
-                                        .foregroundStyle(ChiffresTheme.inkTertiary)
-                                        .lineLimit(1)
-                                }
-                                HStack {
-                                    Text(SwissFormat.date(doc.issueDate))
-                                        .font(.caption2.monospacedDigit())
-                                        .foregroundStyle(ChiffresTheme.inkTertiary)
-                                    Spacer()
-                                    DocumentStatusBadge(document: doc)
-                                }
-                                .padding(.top, 2)
+                if groupedSections.isEmpty {
+                    VStack(spacing: 8) {
+                        Spacer()
+                        Image(systemName: isSearching ? "magnifyingglass" : (kind == .estimate ? "doc.text" : "doc.plaintext"))
+                            .font(.system(size: 24, weight: .light))
+                            .foregroundStyle(ChiffresTheme.inkTertiary)
+                        Text(isSearching
+                             ? "No Matching \(kind == .estimate ? "Estimates" : "Invoices")"
+                             : "No \(kind == .estimate ? "Estimates" : "Invoices") Yet")
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundStyle(ChiffresTheme.inkPrimary)
+                        Text(isSearching
+                             ? "No results for \"\(trimmedSearch)\"."
+                             : "Create your first \(kind.displayName.lowercased()) to get started.")
+                            .font(.caption)
+                            .foregroundStyle(ChiffresTheme.inkSecondary)
+                            .multilineTextAlignment(.center)
+                            .padding(.horizontal, 20)
+                        if isSearching {
+                            Button("Clear Search") {
+                                searchText = ""
                             }
-                            .padding(.horizontal, 12)
-                            .padding(.vertical, 10)
-                            .background(
-                                isSelected ? ChiffresTheme.listSelection : Color.clear,
-                                in: RoundedRectangle(cornerRadius: 8, style: .continuous)
-                            )
-                            .contentShape(Rectangle())
-                            .onTapGesture {
-                                selectedDocId = doc.id
-                            }
-                            .contextMenu {
-                                documentContextMenu(for: doc)
-                            }
+                            .buttonStyle(.chiffresSecondaryCompact)
+                            .padding(.top, 2)
+                        }
+                        Spacer()
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .background(ChiffresTheme.surface)
+                } else {
+                    ScrollView {
+                        LazyVStack(spacing: 0, pinnedViews: [.sectionHeaders]) {
+                            ForEach(Array(groupedSections.enumerated()), id: \.element.id) { sectionIndex, group in
+                                let expanded = isSectionExpanded(group.section)
+                                Section {
+                                    if expanded {
+                                        ForEach(Array(group.documents.enumerated()), id: \.element.id) { docIndex, doc in
+                                            let isSelected = selectedDocId == doc.id
+                                            let nextIsSelected = docIndex + 1 < group.documents.count && selectedDocId == group.documents[docIndex + 1].id
+                                            let isLastInSection = docIndex == group.documents.count - 1
 
-                            if !isSelected {
-                                Rectangle()
-                                    .fill(ChiffresTheme.hairline.opacity(0.6))
-                                    .frame(height: 0.5)
-                                    .padding(.horizontal, 12)
+                                            DocumentListRowView(
+                                                document: doc,
+                                                section: group.section,
+                                                clientName: appState.clientName(for: doc.clientId),
+                                                projectName: appState.projectName(for: doc.projectId),
+                                                isSelected: isSelected,
+                                                showDivider: !isLastInSection && !isSelected && !nextIsSelected,
+                                                onSelect: {
+                                                    selectedDocId = doc.id
+                                                }
+                                            )
+                                            .contextMenu {
+                                                documentContextMenu(for: doc)
+                                            }
+                                        }
+                                    }
+                                } header: {
+                                    DocumentSectionHeaderView(
+                                        section: group.section,
+                                        count: group.documents.count,
+                                        totalCHF: group.totalCHF,
+                                        isExpanded: expanded,
+                                        isSearching: isSearching,
+                                        showTopHairline: sectionIndex > 0,
+                                        onToggle: {
+                                            toggleSection(group.section)
+                                        }
+                                    )
+                                }
                             }
                         }
+                        .padding(.bottom, 8)
                     }
-                    .padding(8)
+                    .background(ChiffresTheme.surface)
                 }
-                .background(ChiffresTheme.surface)
 
                 Rectangle()
                     .fill(ChiffresTheme.hairline)
                     .frame(height: 1)
 
                 HStack {
-                    Text("\(filteredDocuments.count) items")
-                        .font(.caption)
+                    Text(isSearching
+                         ? "\(matchingDocuments.count) matching"
+                         : "\(matchingDocuments.count) \(matchingDocuments.count == 1 ? "item" : "items")")
+                        .font(.system(size: 11.5).monospacedDigit())
                         .foregroundStyle(ChiffresTheme.inkSecondary)
                     Spacer()
-                    let sumCHF = filteredDocuments.reduce(Decimal.zero) { $0 + $1.totalInCHF }
+                    let sumCHF = matchingDocuments.reduce(Decimal.zero) { $0 + $1.totalInCHF }.rounded(scale: 2)
                     Text(SwissFormat.amount(sumCHF, currency: "CHF"))
-                        .font(.caption.weight(.semibold).monospacedDigit())
+                        .font(.system(size: 11.5, weight: .semibold).monospacedDigit())
                         .foregroundStyle(ChiffresTheme.inkPrimary)
                 }
                 .padding(.horizontal, 14)
@@ -195,13 +245,26 @@ struct DocumentsListView: View {
         .onAppear {
             if let target = appState.selectedDocumentId,
                appState.documents.contains(where: { $0.id == target && $0.kind == kind }) {
+                expandSection(containing: target)
                 selectedDocId = target
             } else if selectedDocId == nil {
-                selectedDocId = filteredDocuments.first?.id
+                selectedDocId = groupedSections.first?.documents.first?.id
+            }
+        }
+        .onChange(of: kind) { _, newKind in
+            searchText = ""
+            collapsedSections = DocumentListSection.defaultCollapsedSections(for: newKind)
+            if let target = appState.selectedDocumentId,
+               appState.documents.contains(where: { $0.id == target && $0.kind == newKind }) {
+                expandSection(containing: target)
+                selectedDocId = target
+            } else {
+                selectedDocId = groupedSections.first?.documents.first?.id
             }
         }
         .onChange(of: appState.selectedDocumentId) { _, newId in
             if let newId, appState.documents.contains(where: { $0.id == newId && $0.kind == kind }) {
+                expandSection(containing: newId)
                 selectedDocId = newId
             }
         }
@@ -297,6 +360,7 @@ struct DocumentsListView: View {
         do {
             let copy = try store.duplicateDocument(documentId: doc.id)
             appState.reloadAll()
+            collapsedSections.remove(.draft)
             selectedDocId = copy.id
             appState.selectedDocumentId = copy.id
             appState.showToast("Duplicated as Draft \(copy.number)")
@@ -373,7 +437,7 @@ struct DocumentsListView: View {
             docPendingDelete = nil
             appState.reloadAll()
             if selectedDocId == nil {
-                selectedDocId = filteredDocuments.first?.id
+                selectedDocId = groupedSections.first?.documents.first?.id
             }
             appState.showToast("Removed \(doc.kind.displayName) \(doc.number)")
         } catch {
@@ -386,10 +450,293 @@ struct DocumentsListView: View {
         do {
             let created = try store.createDraftDocument(kind: kind)
             appState.reloadAll()
+            collapsedSections.remove(.draft)
             selectedDocId = created.id
             appState.selectedDocumentId = created.id
         } catch {
             appState.errorAlertMessage = error.localizedDescription
+        }
+    }
+}
+
+// MARK: - Pinned Collapsible Section Header
+
+private struct DocumentSectionHeaderView: View {
+    let section: DocumentListSection
+    let count: Int
+    let totalCHF: Decimal
+    let isExpanded: Bool
+    let isSearching: Bool
+    let showTopHairline: Bool
+    let onToggle: () -> Void
+
+    @State private var isHovered = false
+
+    private var isOverdue: Bool { section == .overdue }
+
+    var body: some View {
+        Button {
+            onToggle()
+        } label: {
+            VStack(spacing: 0) {
+                if showTopHairline {
+                    Rectangle()
+                        .fill(ChiffresTheme.hairline)
+                        .frame(height: 0.5)
+                }
+
+                HStack(spacing: 6) {
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 8.5, weight: .semibold))
+                        .foregroundStyle(isOverdue ? ChiffresTheme.critical : ChiffresTheme.inkTertiary)
+                        .opacity(isSearching ? 0.45 : 1.0)
+                        .rotationEffect(.degrees(isExpanded ? 90 : 0))
+                        .frame(width: 9)
+
+                    DocumentSectionDot(section: section)
+
+                    Text(section.displayName)
+                        .font(.system(size: 11.5, weight: .semibold))
+                        .foregroundStyle(isOverdue ? ChiffresTheme.critical : ChiffresTheme.inkSecondary)
+
+                    Text("\(count)")
+                        .font(.system(size: 10.5, weight: .medium).monospacedDigit())
+                        .foregroundStyle(isOverdue ? ChiffresTheme.critical : ChiffresTheme.inkTertiary)
+                        .padding(.horizontal, 5.5)
+                        .padding(.vertical, 1)
+                        .background(
+                            isOverdue ? ChiffresTheme.critical.opacity(0.12) : ChiffresTheme.surfaceSubtle,
+                            in: Capsule()
+                        )
+
+                    Spacer(minLength: 6)
+
+                    Text(SwissFormat.amount(totalCHF, currency: "CHF"))
+                        .font(.system(size: 11, weight: .medium).monospacedDigit())
+                        .foregroundStyle(isOverdue ? ChiffresTheme.critical : ChiffresTheme.inkSecondary)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.85)
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 7)
+
+                Rectangle()
+                    .fill(isOverdue ? ChiffresTheme.critical.opacity(0.22) : ChiffresTheme.hairline)
+                    .frame(height: 0.5)
+            }
+            .background(headerBackground)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { isHovered = $0 }
+    }
+
+    @ViewBuilder
+    private var headerBackground: some View {
+        if isOverdue {
+            ZStack {
+                ChiffresTheme.surface
+                ChiffresTheme.critical.opacity(isHovered ? 0.10 : 0.065)
+            }
+        } else {
+            isHovered ? ChiffresTheme.surfaceSubtle : ChiffresTheme.canvas
+        }
+    }
+}
+
+private struct DocumentSectionDot: View {
+    let section: DocumentListSection
+
+    var body: some View {
+        switch section {
+        case .draft:
+            Circle()
+                .strokeBorder(ChiffresTheme.inkTertiary, lineWidth: 1.4)
+                .frame(width: 6, height: 6)
+        case .overdue:
+            Circle()
+                .fill(ChiffresTheme.critical)
+                .frame(width: 6, height: 6)
+        case .open:
+            Circle()
+                .fill(ChiffresTheme.inkPrimary)
+                .frame(width: 6, height: 6)
+        case .paid, .validated:
+            Circle()
+                .fill(ChiffresTheme.positive)
+                .frame(width: 6, height: 6)
+        case .declined:
+            Circle()
+                .fill(ChiffresTheme.warning)
+                .frame(width: 6, height: 6)
+        case .expired, .cancelled:
+            Circle()
+                .fill(ChiffresTheme.inkTertiary.opacity(0.65))
+                .frame(width: 6, height: 6)
+        }
+    }
+}
+
+// MARK: - Swiss Timetable Document Row
+
+private struct DocumentListRowView: View {
+    let document: Document
+    let section: DocumentListSection
+    let clientName: String
+    let projectName: String
+    let isSelected: Bool
+    let showDivider: Bool
+    let onSelect: () -> Void
+
+    @State private var isHovered = false
+
+    private var isMuted: Bool {
+        section == .cancelled || section == .declined || section == .expired
+    }
+
+    private var hasClient: Bool {
+        let trimmed = clientName.trimmingCharacters(in: .whitespacesAndNewlines)
+        return !trimmed.isEmpty && trimmed != "—"
+    }
+
+    private var subtitle: String {
+        [projectName, document.title]
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+            .joined(separator: " — ")
+    }
+
+    private var displayNumber: String {
+        if document.number.isEmpty {
+            return document.status == .draft ? "Unnumbered" : "—"
+        }
+        return document.number
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            ZStack(alignment: .leading) {
+                VStack(alignment: .leading, spacing: 3.5) {
+                    // Line 1: Client + Amount
+                    HStack(alignment: .firstTextBaseline, spacing: 8) {
+                        Text(hasClient ? clientName : "No Client")
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundStyle(
+                                isMuted
+                                    ? ChiffresTheme.inkSecondary
+                                    : (hasClient ? ChiffresTheme.inkPrimary : ChiffresTheme.inkTertiary)
+                            )
+                            .lineLimit(1)
+
+                        Spacer(minLength: 6)
+
+                        Text(SwissFormat.amount(document.totalDecimal, currency: document.currencyCode))
+                            .font(.system(size: 12.5, weight: .semibold).monospacedDigit())
+                            .foregroundStyle(isMuted ? ChiffresTheme.inkSecondary : ChiffresTheme.inkPrimary)
+                            .strikethrough(section == .cancelled, color: ChiffresTheme.inkTertiary)
+                            .lineLimit(1)
+                    }
+
+                    // Line 2: Project — Title (only if non-empty)
+                    if !subtitle.isEmpty {
+                        Text(subtitle)
+                            .font(.system(size: 11.5, weight: .regular))
+                            .foregroundStyle(isMuted ? ChiffresTheme.inkTertiary : ChiffresTheme.inkSecondary)
+                            .lineLimit(1)
+                    }
+
+                    // Line 3: Number · Lock · Date + Contextual Micro-Signal
+                    HStack(spacing: 4) {
+                        Text(displayNumber)
+                            .font(.system(size: 11, weight: .medium).monospacedDigit())
+                            .foregroundStyle(ChiffresTheme.inkTertiary)
+
+                        if document.isLocked {
+                            Image(systemName: "lock.fill")
+                                .font(.system(size: 8.5))
+                                .foregroundStyle(ChiffresTheme.inkTertiary.opacity(0.75))
+                        }
+
+                        Text("·")
+                            .font(.system(size: 11))
+                            .foregroundStyle(ChiffresTheme.inkTertiary.opacity(0.6))
+
+                        Text(SwissFormat.date(document.issueDate))
+                            .font(.system(size: 11).monospacedDigit())
+                            .foregroundStyle(ChiffresTheme.inkTertiary)
+
+                        Spacer(minLength: 6)
+
+                        contextualTrailingSignal
+                    }
+                    .padding(.top, 1)
+                }
+                .padding(.leading, section == .overdue ? 12 : 10)
+                .padding(.trailing, 10)
+                .padding(.vertical, 8)
+                .background(
+                    isSelected
+                        ? ChiffresTheme.listSelection
+                        : (isHovered ? ChiffresTheme.surfaceSubtle.opacity(0.55) : Color.clear),
+                    in: RoundedRectangle(cornerRadius: 7, style: .continuous)
+                )
+
+                if section == .overdue {
+                    Capsule()
+                        .fill(ChiffresTheme.critical)
+                        .frame(width: 2)
+                        .padding(.vertical, 6)
+                        .padding(.leading, 3)
+                }
+            }
+            .padding(.horizontal, 6)
+            .padding(.vertical, 2)
+            .contentShape(Rectangle())
+            .onHover { isHovered = $0 }
+            .onTapGesture {
+                onSelect()
+            }
+
+            if showDivider {
+                Rectangle()
+                    .fill(ChiffresTheme.hairline.opacity(0.6))
+                    .frame(height: 0.5)
+                    .padding(.horizontal, 14)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var contextualTrailingSignal: some View {
+        switch section {
+        case .overdue:
+            Text("\(document.daysOverdue())d overdue")
+                .font(.system(size: 10.5, weight: .semibold).monospacedDigit())
+                .foregroundStyle(ChiffresTheme.critical)
+                .padding(.horizontal, 6)
+                .padding(.vertical, 1.5)
+                .background(ChiffresTheme.critical.opacity(0.11), in: Capsule())
+        case .open where document.status == .partiallyPaid:
+            HStack(spacing: 4) {
+                Circle()
+                    .fill(ChiffresTheme.warning)
+                    .frame(width: 5, height: 5)
+                Text("Partial")
+                    .font(.system(size: 10.5, weight: .medium))
+                    .foregroundStyle(ChiffresTheme.warning)
+            }
+            .padding(.horizontal, 6)
+            .padding(.vertical, 1.5)
+            .background(ChiffresTheme.warning.opacity(0.11), in: Capsule())
+            .help("Remaining balance: \(SwissFormat.amount(document.balanceDecimal, currency: document.currencyCode))")
+        case .open where document.kind == .invoice:
+            if let dueDate = document.dueDate {
+                Text("Due \(SwissFormat.shortDate(dueDate))")
+                    .font(.system(size: 10.5).monospacedDigit())
+                    .foregroundStyle(ChiffresTheme.inkTertiary)
+            }
+        default:
+            EmptyView()
         }
     }
 }

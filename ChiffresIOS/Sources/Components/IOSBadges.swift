@@ -16,31 +16,47 @@ extension Color {
 struct DocumentStatusPill: View {
     let document: BillingDocument
 
+    private var isOverdue: Bool {
+        document.isOverdue()
+    }
+
     private var label: String {
-        if document.isOverdue() { return "Overdue" }
+        if isOverdue { return "Overdue (\(document.daysOverdue())d)" }
         return document.status.displayName
     }
 
-    private var tint: Color {
-        if document.isOverdue() { return ChiffresTheme.critical }
+    private var dotColor: Color {
+        if isOverdue { return ChiffresTheme.critical }
         switch document.status {
-        case .draft: return .secondary
-        case .sent: return ChiffresTheme.info
-        case .validated: return .purple
-        case .declined, .expired: return .secondary
-        case .partiallyPaid: return ChiffresTheme.warning
-        case .paid: return ChiffresTheme.positive
-        case .cancelled: return .secondary
+        case .paid, .validated: return ChiffresTheme.positive
+        case .sent: return ChiffresTheme.inkSecondary
+        case .partiallyPaid, .declined: return ChiffresTheme.warning
+        case .draft, .expired, .cancelled: return ChiffresTheme.inkTertiary
         }
     }
 
     var body: some View {
-        Text(label)
-            .font(.caption2.weight(.semibold))
-            .foregroundStyle(tint)
-            .padding(.horizontal, 8)
-            .padding(.vertical, 3)
-            .background(tint.opacity(0.14), in: Capsule())
+        HStack(spacing: 5) {
+            Circle()
+                .fill(dotColor)
+                .frame(width: 5.5, height: 5.5)
+            Text(label)
+                .font(.caption2.weight(.medium))
+                .foregroundStyle(isOverdue ? ChiffresTheme.critical : ChiffresTheme.inkSecondary)
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 3)
+        .background(
+            isOverdue ? ChiffresTheme.critical.opacity(0.11) : ChiffresTheme.surfaceSubtle,
+            in: Capsule()
+        )
+        .overlay(
+            Capsule()
+                .strokeBorder(
+                    isOverdue ? ChiffresTheme.critical.opacity(0.26) : ChiffresTheme.hairline,
+                    lineWidth: 0.75
+                )
+        )
     }
 }
 
