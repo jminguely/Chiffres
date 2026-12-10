@@ -377,6 +377,26 @@ struct CanvasBlockPreviewView: View {
                     Text("Non assujetti à la TVA").font(.system(size: max(4.5, fontSize * 0.85))).foregroundStyle(textColor.opacity(0.75))
                 }
 
+                if cfg.showDueDate {
+                    let dueStr = previewTokens["document.dueDate"] ?? ""
+                    let dueLabel: String = switch previewData.language {
+                    case .fr: "Échéance : \(dueStr)"
+                    case .en: "Due date: \(dueStr)"
+                    case .de: "Fällig am: \(dueStr)"
+                    }
+                    Text(dueLabel)
+                        .font(.system(size: max(4.5, fontSize * 0.9)))
+                        .foregroundStyle(textColor)
+                }
+
+                let resolvedTerms = cfg.resolvedTermsNote(for: previewData.language, tokens: previewTokens)
+                if !resolvedTerms.isEmpty {
+                    Text(resolvedTerms)
+                        .font(.system(size: max(4.5, fontSize * 0.88)))
+                        .foregroundStyle(textColor)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+
                 if cfg.footerMode != .none {
                     Rectangle().fill(ruleColor).frame(height: max(0.5, 0.6 * ptScale))
                 }
@@ -719,6 +739,7 @@ struct CanvasBlockPreviewView: View {
             "document.date": dateStr,
             "document.cityDate": cityDate,
             "document.dueDate": dueStr,
+            "document.paymentDays": "30",
             "document.kind": kindStr,
             "client.organization": "Atelier Helvetia Sàrl",
             "client.contact": "",

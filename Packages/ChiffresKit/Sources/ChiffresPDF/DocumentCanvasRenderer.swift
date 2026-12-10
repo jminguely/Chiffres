@@ -351,10 +351,11 @@ enum DocumentCanvasRenderer {
             let boldFont = CanvasPDFEngine.resolvedFont(typography: pBlock.typography, canvas: canvas, overrideWeight: .bold)
             let textColor = CanvasPDFEngine.resolvedTextColor(typography: pBlock.typography, canvas: canvas, opacity: pBlock.boxStyle.opacity)
             let ruleColor = PlatformGraphics.color(hex: canvas.defaultRuleColorHex).cgColor
+            let termsNote = pCfg.resolvedTermsNote(for: input.document.language, tokens: baseTokens)
 
             if pCfg.footerMode == .fullSwissQRBill {
                 // Totals sit cleanly above the 105 mm SIX Swiss QR-Bill slip with generous breathing room
-                let totalsH = estimateTotalsHeight(input: input, calc: calc, showVatNotice: pCfg.showVatExemptionNotice)
+                let totalsH = estimateTotalsHeight(input: input, calc: calc, cfg: pCfg, termsNote: termsNote, regularFont: regularFont, width: contentW)
                 let slipH = mm(105)
                 let gapAboveSlip: CGFloat = 20
                 let gapBelowTable: CGFloat = 24
@@ -370,7 +371,8 @@ enum DocumentCanvasRenderer {
                     width: contentW,
                     input: input,
                     calc: calc,
-                    showVatNotice: pCfg.showVatExemptionNotice,
+                    cfg: pCfg,
+                    termsNote: termsNote,
                     strings: strings,
                     regularFont: regularFont,
                     boldFont: boldFont,
@@ -383,7 +385,7 @@ enum DocumentCanvasRenderer {
             } else {
                 let blockX = mm(pBlock.xMm)
                 let blockW = max(60, mm(pBlock.widthMm))
-                let estH = estimateCompactFooterHeight(input: input, calc: calc, cfg: pCfg, regularFont: regularFont, contentW: blockW)
+                let estH = estimateCompactFooterHeight(input: input, calc: calc, cfg: pCfg, termsNote: termsNote, regularFont: regularFont, contentW: blockW)
 
                 let footerTopY: CGFloat
                 switch pBlock.flowAnchor {
@@ -413,7 +415,8 @@ enum DocumentCanvasRenderer {
                     width: blockW,
                     input: input,
                     calc: calc,
-                    showVatNotice: pCfg.showVatExemptionNotice,
+                    cfg: pCfg,
+                    termsNote: termsNote,
                     strings: strings,
                     regularFont: regularFont,
                     boldFont: boldFont,
@@ -600,11 +603,22 @@ enum DocumentCanvasRenderer {
 
     // MARK: - Totals & Compact Footer Helpers
 
-    private static func estimateTotalsHeight(input: DocumentRenderContext, calc: DocumentCalculation, showVatNotice: Bool) -> CGFloat {
+    private static func estimateTotalsHeight(
+        input: DocumentRenderContext,
+        calc: DocumentCalculation,
+        cfg: PaymentFooterBlockConfig,
+        termsNote: String,
+        regularFont: PlatformFont,
+        width: CGFloat
+    ) -> CGFloat {
         var h: CGFloat = 26
         if calc.documentDiscountAmount != 0 { h += 16 }
         if input.document.vatEnabled && calc.vatAmount > 0 { h += 16 }
-        if !input.document.vatEnabled && showVatNotice { h += 18 }
+        if !input.document.vatEnabled && cfg.showVatExemptionNotice { h += 18 }
+        if cfg.showDueDate { h += 18 }
+        if !termsNote.isEmpty {
+            h += measureText(termsNote, font: regularFont, width: width) + 8
+        }
         return h
     }
 
@@ -612,10 +626,11 @@ enum DocumentCanvasRenderer {
         input: DocumentRenderContext,
         calc: DocumentCalculation,
         cfg: PaymentFooterBlockConfig,
+        termsNote: String,
         regularFont: PlatformFont,
         contentW: CGFloat
     ) -> CGFloat {
-        var h = estimateTotalsHeight(input: input, calc: calc, showVatNotice: cfg.showVatExemptionNotice)
+        var h = estimateTotalsHeight(input: input, calc: calc, cfg: cfg, termsNote: termsNote, regularFont: regularFont, width: contentW)
         switch cfg.footerMode {
         case .swissQRAndBank: h += 12 + mm(24.5) + 6
         case .bankOnly: h += 84
@@ -636,7 +651,8 @@ enum DocumentCanvasRenderer {
         width: CGFloat,
         input: DocumentRenderContext,
         calc: DocumentCalculation,
-        showVatNotice: Bool,
+        cfg: PaymentFooterBlockConfig,
+        termsNote: String,
         strings: DocumentPDFStrings,
         regularFont: PlatformFont,
         boldFont: PlatformFont,
@@ -672,8 +688,17 @@ enum DocumentCanvasRenderer {
         let totalText = SwissFormat.amount(calc.grandTotal, currency: input.document.currencyCode)
         y += drawLine(totalText, font: totalFont, color: textColor, x: x, topY: y, width: width, align: .right, in: ctx, pageH: pageH) + 8
 
-        if !input.document.vatEnabled && showVatNotice {
+        if !input.document.vatEnabled && cfg.showVatExemptionNotice {
             y += drawMultiline(strings.vatExemptNotice, font: regularFont, color: textColor, x: x, topY: y, width: width * 0.55, in: ctx, pageH: pageH) + 8
+        }
+
+        if cfg.showDueDate, let due = Calendar.current.date(byAdding: .day, value: input.document.paymentDays, to: input.document.issueDate) {
+            let dueLine = String(format: strings.dueDateFormat, SwissFormat.date(due))
+            y += drawLine(dueLine, font: regularFont, color: textColor, x: x, topY: y, width: width, align: .left, in: ctx, pageH: pageH) + 6
+        }
+
+        if !termsNote.isEmpty {
+            y += drawMultiline(termsNote, font: regularFont, color: textColor, x: x, topY: y, width: width, in: ctx, pageH: pageH) + 8
         }
         return y
     }
@@ -839,6 +864,7 @@ enum DocumentCanvasRenderer {
             "document.date": SwissFormat.date(input.document.issueDate),
             "document.cityDate": cityDate,
             "document.dueDate": SwissFormat.date(due),
+            "document.paymentDays": "\(input.document.paymentDays)",
             "document.kind": input.document.kind == .estimate ? strings.estimateTitle : strings.invoiceTitle,
             "client.organization": input.client?.organization ?? "",
             "client.contact": input.client?.contactFullName ?? "",

@@ -623,6 +623,11 @@ public struct TableBlockConfig: Codable, Hashable, Sendable {
 public struct PaymentFooterBlockConfig: Codable, Hashable, Sendable {
     public var footerMode: LayoutFooterMode
     public var showVatExemptionNotice: Bool
+    public var showDueDate: Bool
+    public var termsNoteFR: String
+    public var termsNoteEN: String
+    public var termsNoteDE: String
+    public var useSingleTermsNote: Bool
     public var signatureAssetRelPath: String?
     public var signatureWidthMm: Double
     public var signatureApprovalTextFR: String
@@ -632,6 +637,11 @@ public struct PaymentFooterBlockConfig: Codable, Hashable, Sendable {
     public init(
         footerMode: LayoutFooterMode = .swissQRAndBank,
         showVatExemptionNotice: Bool = true,
+        showDueDate: Bool = false,
+        termsNoteFR: String = "",
+        termsNoteEN: String = "",
+        termsNoteDE: String = "",
+        useSingleTermsNote: Bool = true,
         signatureAssetRelPath: String? = "assets/signature.pdf",
         signatureWidthMm: Double = 46,
         signatureApprovalTextFR: String = "Par sa signature, le client approuve les tarifs de l’offre {number} et confirme avoir lu et accepté les conditions générales de prestation de services.",
@@ -640,11 +650,53 @@ public struct PaymentFooterBlockConfig: Codable, Hashable, Sendable {
     ) {
         self.footerMode = footerMode
         self.showVatExemptionNotice = showVatExemptionNotice
+        self.showDueDate = showDueDate
+        self.termsNoteFR = termsNoteFR
+        self.termsNoteEN = termsNoteEN
+        self.termsNoteDE = termsNoteDE
+        self.useSingleTermsNote = useSingleTermsNote
         self.signatureAssetRelPath = signatureAssetRelPath
         self.signatureWidthMm = signatureWidthMm
         self.signatureApprovalTextFR = signatureApprovalTextFR
         self.signatureApprovalTextEN = signatureApprovalTextEN
         self.signatureApprovalTextDE = signatureApprovalTextDE
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let defaults = PaymentFooterBlockConfig()
+        self.footerMode = try c.decodeIfPresent(LayoutFooterMode.self, forKey: .footerMode) ?? defaults.footerMode
+        self.showVatExemptionNotice = try c.decodeIfPresent(Bool.self, forKey: .showVatExemptionNotice) ?? defaults.showVatExemptionNotice
+        self.showDueDate = try c.decodeIfPresent(Bool.self, forKey: .showDueDate) ?? defaults.showDueDate
+        self.termsNoteFR = try c.decodeIfPresent(String.self, forKey: .termsNoteFR) ?? defaults.termsNoteFR
+        self.termsNoteEN = try c.decodeIfPresent(String.self, forKey: .termsNoteEN) ?? defaults.termsNoteEN
+        self.termsNoteDE = try c.decodeIfPresent(String.self, forKey: .termsNoteDE) ?? defaults.termsNoteDE
+        self.useSingleTermsNote = try c.decodeIfPresent(Bool.self, forKey: .useSingleTermsNote) ?? defaults.useSingleTermsNote
+        self.signatureAssetRelPath = try c.decodeIfPresent(String.self, forKey: .signatureAssetRelPath) ?? defaults.signatureAssetRelPath
+        self.signatureWidthMm = try c.decodeIfPresent(Double.self, forKey: .signatureWidthMm) ?? defaults.signatureWidthMm
+        self.signatureApprovalTextFR = try c.decodeIfPresent(String.self, forKey: .signatureApprovalTextFR) ?? defaults.signatureApprovalTextFR
+        self.signatureApprovalTextEN = try c.decodeIfPresent(String.self, forKey: .signatureApprovalTextEN) ?? defaults.signatureApprovalTextEN
+        self.signatureApprovalTextDE = try c.decodeIfPresent(String.self, forKey: .signatureApprovalTextDE) ?? defaults.signatureApprovalTextDE
+    }
+
+    public func rawTermsNote(for language: DocumentLanguage) -> String {
+        if useSingleTermsNote { return termsNoteFR }
+        switch language {
+        case .fr: return termsNoteFR
+        case .en: return termsNoteEN.isEmpty ? termsNoteFR : termsNoteEN
+        case .de: return termsNoteDE.isEmpty ? termsNoteFR : termsNoteDE
+        }
+    }
+
+    public func resolvedTermsNote(for language: DocumentLanguage, tokens: [String: String]) -> String {
+        let raw = rawTermsNote(for: language).trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !raw.isEmpty else { return "" }
+        let resolvedRuns = RichTextTagResolver.resolve(
+            runs: [RichTextRun(text: raw)],
+            tokens: tokens,
+            collapseEmptyTagLines: true
+        )
+        return RichTextTagResolver.plainText(from: resolvedRuns).trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
     public func signatureApprovalText(for language: DocumentLanguage, number: String) -> String {

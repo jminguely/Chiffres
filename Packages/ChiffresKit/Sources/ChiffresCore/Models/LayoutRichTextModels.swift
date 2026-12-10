@@ -88,6 +88,7 @@ public enum LayoutTagCatalog {
         LayoutTagItem(label: "City & Date (Fribourg, le ...)", token: "{document.cityDate}", category: .document),
         LayoutTagItem(label: "Issue Date", token: "{document.date}", category: .document),
         LayoutTagItem(label: "Due Date", token: "{document.dueDate}", category: .document),
+        LayoutTagItem(label: "Payment Terms (Days)", token: "{document.paymentDays}", category: .document),
         LayoutTagItem(label: "Grand Total", token: "{total}", category: .document),
         LayoutTagItem(label: "Current Page", token: "{page}", category: .document),
         LayoutTagItem(label: "Total Pages", token: "{pages}", category: .document)

@@ -738,7 +738,27 @@ struct CanvasInspectorPane: View {
                 get: { binding.wrappedValue.paymentConfig ?? PaymentFooterBlockConfig() },
                 set: { binding.wrappedValue.paymentConfig = $0 }
             )
-            GroupBox("Payment / QR / Signature") {
+            let activeTermsLang: DocumentLanguage = cfg.wrappedValue.useSingleTermsNote ? .fr : richTextEditLang
+            let termsNoteBinding = Binding<String>(
+                get: {
+                    switch activeTermsLang {
+                    case .fr: return cfg.wrappedValue.termsNoteFR
+                    case .en: return cfg.wrappedValue.termsNoteEN
+                    case .de: return cfg.wrappedValue.termsNoteDE
+                    }
+                },
+                set: { newValue in
+                    var updated = cfg.wrappedValue
+                    switch activeTermsLang {
+                    case .fr: updated.termsNoteFR = newValue
+                    case .en: updated.termsNoteEN = newValue
+                    case .de: updated.termsNoteDE = newValue
+                    }
+                    cfg.wrappedValue = updated
+                    state.markDirty()
+                }
+            )
+            GroupBox("Totals & Payment / QR") {
                 VStack(alignment: .leading, spacing: 8) {
                     Picker("Footer Mode", selection: cfg.footerMode) {
                         ForEach(LayoutFooterMode.allCases) { m in Text(m.displayName).tag(m) }
@@ -754,6 +774,61 @@ struct CanvasInspectorPane: View {
                     }
 
                     Toggle("Show VAT-exempt notice", isOn: cfg.showVatExemptionNotice)
+                    Toggle("Show due date", isOn: cfg.showDueDate)
+
+                    Divider()
+
+                    HStack {
+                        Text("Conditions / Note")
+                            .font(.caption.weight(.medium))
+                            .foregroundStyle(ChiffresTheme.inkSecondary)
+                        Spacer()
+                        Menu {
+                            Button("Due Date ({document.dueDate})") {
+                                state.recordUndoSnapshot()
+                                termsNoteBinding.wrappedValue += "{document.dueDate}"
+                            }
+                            Button("Payment Terms Days ({document.paymentDays})") {
+                                state.recordUndoSnapshot()
+                                termsNoteBinding.wrappedValue += "{document.paymentDays}"
+                            }
+                            Button("Issue Date ({document.date})") {
+                                state.recordUndoSnapshot()
+                                termsNoteBinding.wrappedValue += "{document.date}"
+                            }
+                            Button("Document Number ({document.number})") {
+                                state.recordUndoSnapshot()
+                                termsNoteBinding.wrappedValue += "{document.number}"
+                            }
+                            Button("Grand Total ({total})") {
+                                state.recordUndoSnapshot()
+                                termsNoteBinding.wrappedValue += "{total}"
+                            }
+                        } label: {
+                            Label("Insert Tag", systemImage: "curlybraces")
+                                .font(.caption2)
+                        }
+                        .menuStyle(.borderlessButton)
+                        .fixedSize()
+                    }
+
+                    if !cfg.wrappedValue.useSingleTermsNote {
+                        Picker("Note Language", selection: $richTextEditLang) {
+                            ForEach(DocumentLanguage.allCases) { lang in
+                                Text(lang.rawValue.uppercased()).tag(lang)
+                            }
+                        }
+                        .labelsHidden()
+                        .pickerStyle(.segmented)
+                    }
+
+                    TextEditor(text: termsNoteBinding)
+                        .font(.caption)
+                        .frame(height: 60)
+                        .border(ChiffresTheme.hairline)
+
+                    Toggle("Same note for FR / EN / DE", isOn: cfg.useSingleTermsNote)
+                        .font(.caption)
 
                     if cfg.wrappedValue.footerMode == .estimateSignature {
                         Divider()

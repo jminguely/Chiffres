@@ -124,4 +124,52 @@ struct LayoutCanvasTests {
         let plain = RichTextTagResolver.plainText(from: resolved)
         #expect(plain == "Jean Dupont\nRue du Lac 14\n1000 Lausanne")
     }
+
+    @Test("PaymentFooterBlockConfig decodes legacy JSON and renders due date + custom terms note with tags")
+    func paymentFooterDueDateAndTermsNote() throws {
+        // Backward-compatible decoding from legacy JSON missing showDueDate/termsNote*
+        let legacyJSON = #"{"footerMode":"bank_only","showVatExemptionNotice":true,"signatureWidthMm":46,"signatureApprovalTextFR":"FR","signatureApprovalTextEN":"EN","signatureApprovalTextDE":"DE"}"#.data(using: .utf8)!
+        let decoded = try JSONDecoder().decode(PaymentFooterBlockConfig.self, from: legacyJSON)
+        #expect(decoded.showDueDate == false)
+        #expect(decoded.termsNoteFR.isEmpty)
+        #expect(decoded.useSingleTermsNote == true)
+
+        // Render PDF with showDueDate + termsNote containing {document.paymentDays} and {document.dueDate}
+        var canvas = LayoutCanvasPresets.documentPresets(for: .invoice).first!.canvas
+        if let idx = canvas.blocks.firstIndex(where: { $0.kind == .paymentFooter }) {
+            var cfg = canvas.blocks[idx].paymentConfig ?? PaymentFooterBlockConfig()
+            cfg.showDueDate = true
+            cfg.termsNoteFR = "Conditions : net {document.paymentDays} jours, merci de régler avant le {document.dueDate}."
+            cfg.useSingleTermsNote = true
+            canvas.blocks[idx].paymentConfig = cfg
+        }
+
+        let issueDate = Date(timeIntervalSince1970: 1_767_225_600) // 01.01.2026 UTC
+        let expectedDue = Calendar.current.date(byAdding: .day, value: 45, to: issueDate)!
+        let expectedDueStr = SwissFormat.date(expectedDue)
+
+        let layout = LayoutConfig(footerMode: .swissQRAndBank, showCGVAnnex: false, canvas: canvas)
+        let profile = BusinessProfile(firstName: "Julien", lastName: "Minguely", address: "Rue de Lausanne 12", zip: "1700", city: "Fribourg", countryCode: "CH", iban: "CH9300762011623852957")
+        let client = Client(organization: "Atelier Helvetia Sàrl", address: "Rue du Lac 14", zip: "1000", city: "Lausanne", countryCode: "CH")
+        let doc = Document(kind: .invoice, number: "00421", title: "Test Conditions", issueDate: issueDate, paymentDays: 45, currencyCode: "CHF", language: .fr)
+        let items = [
+            DocumentItem(documentId: doc.id, sortOrder: 0, kind: .cost, title: "Prestation", notes: "", quantity: 1, unit: "h", unitPrice: 100)
+        ]
+
+        let pdfData = DocumentPDFRenderer.renderPDFData(context: DocumentRenderContext(
+            document: doc,
+            items: items,
+            profile: profile,
+            client: client,
+            project: nil,
+            paymentMethod: nil,
+            layout: layout
+        ))
+
+        let pdf = try #require(PDFDocument(data: pdfData))
+        let text = pdf.string ?? ""
+        #expect(text.contains("Échéance : \(expectedDueStr)"))
+        #expect(text.contains("net 45 jours"))
+        #expect(text.contains(expectedDueStr))
+    }
 }
