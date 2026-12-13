@@ -755,37 +755,30 @@ struct DocumentEditorView: View {
                     .lineLimit(1)
 
                 Menu {
-                    if doc.status == .draft {
-                        Button("Mark as Sent") { markAsSent() }
-                        Divider()
-                    }
-                    if doc.kind == .estimate {
-                        Button("Mark Sent") { changeStatus(.sent) }
-                        Button("Mark Validated") { changeStatus(.validated) }
-                        Button("Mark Declined") { changeStatus(.declined) }
-                        Button("Mark Expired") { changeStatus(.expired) }
-                    } else {
-                        Button("Mark Sent") { changeStatus(.sent) }
-                        Button("Cancel Invoice", role: .destructive) { changeStatus(.cancelled) }
-                    }
-                    if doc.isLocked {
-                        Divider()
-                        Button("Unlock for Editing…") { showUnlockAlert = true }
-                    }
+                    DocumentStatusMenuContent(
+                        document: doc,
+                        onMarkSent: markAsSent,
+                        onChangeStatus: changeStatus,
+                        onUnlock: { showUnlockAlert = true }
+                    )
                 } label: {
-                    HStack(spacing: 4) {
+                    HStack(spacing: 5) {
                         DocumentStatusBadge(document: doc)
                         if doc.isLocked {
                             Image(systemName: "lock.fill")
                                 .font(.system(size: 9))
                                 .foregroundStyle(ChiffresTheme.inkTertiary)
                         }
+                        Image(systemName: "chevron.up.chevron.down")
+                            .font(.system(size: 8, weight: .semibold))
+                            .foregroundStyle(ChiffresTheme.inkTertiary)
                     }
                 }
                 .menuStyle(.borderlessButton)
                 .menuIndicator(.hidden)
                 .fixedSize()
-                .help("Change status or unlock for editing")
+                .accessibilityLabel("Document status: \(doc.status.displayName)\(doc.isLocked ? ", PDF locked" : "")")
+                .help("Change the document status")
             }
         } center: {
             Picker("View Mode", selection: $viewMode) {

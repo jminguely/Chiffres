@@ -51,6 +51,95 @@ struct DocumentStatusBadge: View {
     }
 }
 
+struct DocumentStatusMenuContent: View {
+    let document: Document
+    let onMarkSent: () -> Void
+    let onChangeStatus: (DocumentStatus) -> Void
+    let onUnlock: () -> Void
+
+    private var statusOptions: [DocumentStatus] {
+        let available: [DocumentStatus] = document.kind == .estimate
+            ? [.sent, .validated, .declined, .expired]
+            : [.sent, .cancelled]
+
+        if available.contains(document.status) {
+            return available
+        }
+        return [document.status] + available
+    }
+
+    var body: some View {
+        Section("Status") {
+            ForEach(statusOptions) { status in
+                Button {
+                    guard status != document.status else { return }
+                    if status == .sent {
+                        onMarkSent()
+                    } else {
+                        onChangeStatus(status)
+                    }
+                } label: {
+                    if status == document.status {
+                        Label(status.displayName, systemImage: "checkmark")
+                    } else {
+                        Text(statusActionTitle(status))
+                    }
+                }
+                .disabled(status == document.status || isAutomaticStatus(status))
+            }
+        }
+
+        if document.isLocked || canLockCurrentStatus {
+            Divider()
+            Section("Editing") {
+                if document.isLocked {
+                    Button("Unlock for Editing…", systemImage: "lock.open", action: onUnlock)
+                } else {
+                    Button("Lock PDF", systemImage: "lock") {
+                        if document.status == .sent {
+                            onMarkSent()
+                        } else {
+                            onChangeStatus(document.status)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private var canLockCurrentStatus: Bool {
+        !document.isLocked && [
+            DocumentStatus.sent,
+            .validated,
+            .partiallyPaid,
+            .paid
+        ].contains(document.status)
+    }
+
+    private func isAutomaticStatus(_ status: DocumentStatus) -> Bool {
+        status == .partiallyPaid || status == .paid
+    }
+
+    private func statusActionTitle(_ status: DocumentStatus) -> String {
+        switch status {
+        case .sent:
+            return "Mark as Sent (locks PDF)"
+        case .validated:
+            return "Mark as Validated (locks PDF)"
+        case .draft:
+            return "Set as Draft"
+        case .declined:
+            return "Mark as Declined"
+        case .expired:
+            return "Mark as Expired"
+        case .cancelled:
+            return "Cancel Invoice"
+        case .partiallyPaid, .paid:
+            return status.displayName
+        }
+    }
+}
+
 struct VoucherStatusBadge: View {
     let voucher: Voucher
 

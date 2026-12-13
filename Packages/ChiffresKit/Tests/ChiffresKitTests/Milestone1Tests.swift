@@ -88,6 +88,10 @@ struct Milestone1Tests {
         let (afterPartial, _) = try store.logPayment(documentId: deposit.id, amount: 250)
         #expect(afterPartial.status == .partiallyPaid)
         #expect(afterPartial.balanceDecimal == 350)
+        let unlockedPartial = try store.unlockDocument(documentId: deposit.id, reason: "Correct amount")
+        #expect(unlockedPartial.isLocked == false)
+        let relockedPartial = try store.updateDocumentStatus(documentId: deposit.id, status: .partiallyPaid)
+        #expect(relockedPartial.isLocked == true)
 
         let (afterFull, _) = try store.logPayment(documentId: deposit.id, amount: 350)
         #expect(afterFull.status == .paid)

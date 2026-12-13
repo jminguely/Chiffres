@@ -324,26 +324,14 @@ struct DocumentsListView: View {
         Divider()
 
         Menu {
-            if doc.status == .draft {
-                Button("Mark as Sent") {
-                    finalizeDocument(doc)
-                }
-            }
-            if doc.kind == .estimate {
-                Button("Mark Sent") { changeStatus(doc, to: .sent) }
-                Button("Mark Validated") { changeStatus(doc, to: .validated) }
-                Button("Mark Declined") { changeStatus(doc, to: .declined) }
-                Button("Mark Expired") { changeStatus(doc, to: .expired) }
-            } else {
-                Button("Mark Sent") { changeStatus(doc, to: .sent) }
-                Button("Cancel Invoice", role: .destructive) { changeStatus(doc, to: .cancelled) }
-            }
-            if doc.isLocked {
-                Divider()
-                Button("Unlock for Editing") { unlockDocument(doc) }
-            }
+            DocumentStatusMenuContent(
+                document: doc,
+                onMarkSent: { finalizeDocument(doc) },
+                onChangeStatus: { changeStatus(doc, to: $0) },
+                onUnlock: { unlockDocument(doc) }
+            )
         } label: {
-            Label("Status & Lock", systemImage: "tag")
+            Label("Change Status", systemImage: "tag")
         }
 
         Divider()

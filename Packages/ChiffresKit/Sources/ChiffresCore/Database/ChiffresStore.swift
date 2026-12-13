@@ -741,7 +741,7 @@ public final class ChiffresStore: Sendable {
                 throw ChiffresError.notFound("Document \(documentId)")
             }
             doc.status = status
-            if status == .sent || status == .validated || status == .paid {
+            if status == .sent || status == .validated || status == .partiallyPaid || status == .paid {
                 doc.isLocked = true
             }
             doc.updatedAt = Date()
