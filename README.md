@@ -6,7 +6,7 @@ All data stays on your Mac, in a portable `.chiffres` package you control.
 
 ## Install
 
-1. Download the latest `Chiffres-<version>.dmg` from the [Releases page](https://github.com/jminguely/Chiffres/releases/latest).
+1. Download the latest `Chiffres-<version>.dmg` from the [Helvet Releases page](https://github.com/jminguely/helvet/releases).
 2. Open it and drag **Chiffres** to **Applications**.
 
 Requires macOS 15 or later (Apple Silicon and Intel).

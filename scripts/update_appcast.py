@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
-"""Prepends a new <item> to a Sparkle appcast.xml (creating it if missing).
+"""Prepends a new <item> to a Sparkle appcast XML (creating it if missing).
 
 Usage: update_appcast.py --appcast FILE --version 1.2.0 --build 7 --url URL \
-         --signature BASE64 --length BYTES --notes-file NOTES.md [--min-os 15.0]
+         --signature BASE64 --length BYTES --notes-file NOTES.md \
+         [--title Chiffres] [--min-os 15.0]
 """
 import argparse
 import html
@@ -41,6 +42,7 @@ def main() -> None:
     p.add_argument("--signature", required=True)
     p.add_argument("--length", required=True)
     p.add_argument("--notes-file", required=True)
+    p.add_argument("--title", default="Chiffres")
     p.add_argument("--min-os", default="15.0")
     a = p.parse_args()
 
@@ -50,7 +52,7 @@ def main() -> None:
     else:
         rss = ET.Element("rss", {"version": "2.0"})
         channel = ET.SubElement(rss, "channel")
-        ET.SubElement(channel, "title").text = "Chiffres"
+        ET.SubElement(channel, "title").text = a.title
         tree = ET.ElementTree(rss)
 
     # Drop any existing item for the same build (re-running a release).

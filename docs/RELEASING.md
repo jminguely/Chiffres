@@ -1,6 +1,7 @@
 # Releasing Chiffres
 
-Releases are cut locally with one command. Signing keys never leave your Mac.
+macOS releases are cut locally with one command and published to the shared public
+`jminguely/helvet` distribution repository. Signing keys never leave your Mac.
 
 ```bash
 make release-check            # preflight: shows what is still missing
@@ -23,8 +24,9 @@ Use [semantic versioning](https://semver.org): **patch** for fixes and polish, *
 4. Builds a universal (arm64 + x86_64) Release with Hardened Runtime, signed with your *Developer ID Application* certificate.
 5. Notarizes and staples the app, then zips it (`Chiffres-<v>.zip`, used by the updater).
 6. Builds, signs, notarizes and staples `Chiffres-<v>.dmg` (used for first installs).
-7. Signs the zip with the Sparkle EdDSA key and prepends the release to `appcast.xml` (history is carried over from the previous release).
-8. Commits the version bump, tags `v<version>`, pushes, and creates the GitHub Release with the DMG, ZIP and `appcast.xml`.
+7. Signs the ZIP with the Sparkle EdDSA key and prepends the release to `chiffres.xml` (history is carried over from the rolling `appcasts` release).
+8. Commits the version bump and pushes the local source tag `v<version>` to `jminguely/Chiffres`.
+9. Creates `chiffres-v<version>` on `jminguely/helvet` with the DMG and ZIP (`--latest=false`), then uploads `chiffres.xml` to the rolling `appcasts` prerelease.
 
 Release notes are generated from commit subjects since the last tag (`chore`, `docs`, `ci` and `test` commits are left out) and shown for confirmation before anything is published.
 
@@ -33,14 +35,14 @@ Release notes are generated from commit subjects since the last tag (`chore`, `d
 1. **Apple Developer Program** membership and a **Developer ID Application** certificate in your login keychain (Xcode → Settings → Accounts → Manage Certificates, or developer.apple.com).
 2. **Notarization credentials** stored in the keychain, using an [app-specific password](https://account.apple.com):
    ```bash
-   xcrun notarytool store-credentials chiffres-notary --apple-id you@example.com --team-id TEAMID
+   xcrun notarytool store-credentials helvet-notary --apple-id you@example.com --team-id TEAMID
    ```
 3. **Sparkle EdDSA key.** The public key is committed as `SUPublicEDKey` in `project.yml`; the private key lives in your login keychain (account `ch.minguely.Chiffres`).
    - **Back it up**: `DerivedData/SourcePackages/artifacts/sparkle/Sparkle/bin/generate_keys --account ch.minguely.Chiffres -x ~/sparkle-private-key` and store the file somewhere safe (password manager). If the key is lost, existing installs can no longer be updated automatically and must reinstall manually.
    - Restore on another Mac with `generate_keys --account ch.minguely.Chiffres -f <file>`.
-4. **Public repository.** The updater downloads from GitHub Releases without credentials, so the repository must be public:
+4. **Public distribution repository.** The updater downloads from GitHub Releases without credentials, so `jminguely/helvet` must be public:
    ```bash
-   gh repo edit jminguely/Chiffres --visibility public --accept-visibility-change-consequences
+   gh repo edit jminguely/helvet --visibility public --accept-visibility-change-consequences
    ```
 5. `gh auth login`.
 
@@ -48,15 +50,36 @@ Release notes are generated from commit subjects since the last tag (`chore`, `d
 
 ## How updates reach users
 
-`Info.plist` points Sparkle at `https://github.com/jminguely/Chiffres/releases/latest/download/appcast.xml`. Because every release uploads a full `appcast.xml`, the *latest* release always serves the complete history. Installed apps check daily, verify the EdDSA signature and the Apple signature, download in the background and install on quit.
+`Info.plist` points Sparkle at `https://github.com/jminguely/helvet/releases/download/appcasts/chiffres.xml`. That rolling asset is updated after each Chiffres release; the source repository keeps tags `v<version>`, while binaries and appcasts live in the shared distribution repository.
+
+Installed apps check daily, verify the EdDSA signature and the Apple signature, download in the background and install on quit.
+
+### One-time migration from the old feed
+
+Existing installs running Chiffres **1.6.7 or older** still request the old URL:
+`https://github.com/jminguely/Chiffres/releases/latest/download/appcast.xml`.
+
+Before making `jminguely/Chiffres` private:
+
+1. Publish the first migration release normally on `jminguely/helvet`.
+2. Take the generated `dist/<version>/chiffres.xml`; its newest enclosure points to the ZIP in `chiffres-v<version>` on `jminguely/helvet`.
+3. Upload that same feed under the legacy filename `appcast.xml` to the latest public release in `jminguely/Chiffres`:
+   ```bash
+   cp dist/<version>/chiffres.xml dist/<version>/appcast.xml
+   LEGACY_TAG="$(gh release view --repo jminguely/Chiffres --json tagName -q .tagName)"
+   gh release upload "$LEGACY_TAG" dist/<version>/appcast.xml \
+     --repo jminguely/Chiffres --clobber
+   ```
+4. Confirm that an existing install discovers the migration release.
+5. Only then make the source repository private. Do not remove or change the Sparkle EdDSA key.
 
 ## Pulling a bad release
 
-Mark the GitHub Release as a draft or delete it: `releases/latest` then resolves to the previous release, whose appcast no longer lists the bad version. Publish a fixed version with a higher number (builds that already installed it will move forward on the next check).
+Mark the per-app release on `jminguely/helvet` as a draft or delete it, then remove or correct its item in the rolling `chiffres.xml`. Publish a fixed version with a higher build number (builds that already installed the bad version will move forward on the next check).
 
 ## Troubleshooting
 
-- **Notarization rejected**: `xcrun notarytool log <submission-id> --keychain-profile chiffres-notary`.
+- **Notarization rejected**: `xcrun notarytool log <submission-id> --keychain-profile helvet-notary`.
 - **Build log**: `dist/<version>/build.log`.
 - **Test an update locally**: install an older release, publish a newer one, then use *Chiffres → Check for Updates…*.
 

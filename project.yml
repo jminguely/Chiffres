@@ -53,7 +53,7 @@ targets:
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         LSApplicationCategoryType: public.app-category.business
         NSHumanReadableCopyright: "Copyright © 2026 Julien Minguely"
-        SUFeedURL: https://github.com/jminguely/Chiffres/releases/latest/download/appcast.xml
+        SUFeedURL: https://github.com/jminguely/helvet/releases/download/appcasts/chiffres.xml
         SUPublicEDKey: Itq0fcSvcNrpfMtYgSNddQPiR25Z3+MPGLe2C1DNquY=
         SUEnableAutomaticChecks: true
         SUScheduledCheckInterval: 86400

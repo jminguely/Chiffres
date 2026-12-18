@@ -2,7 +2,8 @@
 set -euo pipefail
 
 # Chiffres — one-command release: test → build universal → sign → notarize → DMG + ZIP →
-# Sparkle appcast → git tag → GitHub Release.
+# Sparkle appcast (chiffres.xml) → git tag → GitHub Release in $RELEASE_REPO
+# (default: jminguely/helvet).
 #
 #   ./scripts/release.sh --bump patch|minor|major      # or: --version 1.2.0
 #   Options:
@@ -68,9 +69,13 @@ if [[ -z "$VERSION" ]]; then
 fi
 [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || die "Version must look like 1.2.3 (got '$VERSION')"
 BUILD=$((CUR_BUILD+1))
-TAG="v$VERSION"
-git rev-parse "$TAG" >/dev/null 2>&1 && die "Tag $TAG already exists."
+LOCAL_TAG="v$VERSION"
+RELEASE_TAG="${RELEASE_TAG_PREFIX}${VERSION}"
+git rev-parse "$LOCAL_TAG" >/dev/null 2>&1 && die "Local tag $LOCAL_TAG already exists."
 info "Releasing $APP_NAME $CUR_VERSION ($CUR_BUILD) → $VERSION ($BUILD)"
+info "  Source tag:  $LOCAL_TAG"
+info "  Release:     $RELEASE_REPO @ $RELEASE_TAG"
+info "  Appcast:     $RELEASE_REPO @ $APPCAST_TAG/$APPCAST_ASSET"
 
 # --- 3. Release notes --------------------------------------------------------------------------
 DIST="$REPO_ROOT/dist/$VERSION"
@@ -105,7 +110,13 @@ fi
 info "[2/8] Bumping version in project.yml..."
 PROJECT_YML_BAK="$DIST/.project.yml.bak"
 cp project.yml "$PROJECT_YML_BAK"
-restore_project_yml() { [[ -f "$PROJECT_YML_BAK" ]] && cp "$PROJECT_YML_BAK" project.yml && rm -f "$PROJECT_YML_BAK"; }
+restore_project_yml() {
+  if [[ -f "$PROJECT_YML_BAK" ]]; then
+    cp "$PROJECT_YML_BAK" project.yml
+    rm -f "$PROJECT_YML_BAK"
+    xcodegen generate >/dev/null 2>&1 || true
+  fi
+}
 sed -i '' -E "s/^([[:space:]]*MARKETING_VERSION:).*/\1 \"$VERSION\"/; s/^([[:space:]]*CURRENT_PROJECT_VERSION:).*/\1 \"$BUILD\"/" project.yml
 xcodegen generate >/dev/null
 
@@ -185,19 +196,25 @@ notarize_file "$DMG"
 xcrun stapler staple "$DMG"
 
 # --- 8. Sparkle signature + appcast -----------------------------------------------------------
-info "[7/8] Signing update archive & updating appcast..."
+info "[7/8] Signing update archive & updating $APPCAST_ASSET..."
 SIGN_OUT="$("$SPARKLE_BIN/sign_update" --account "$SPARKLE_ACCOUNT" "$ZIP")"
 ED_SIG="$(sed -nE 's/.*sparkle:edSignature="([^"]+)".*/\1/p' <<<"$SIGN_OUT")"
 LENGTH="$(stat -f%z "$ZIP")"
 [[ -n "$ED_SIG" ]] || die "Could not obtain EdDSA signature: $SIGN_OUT"
 
-APPCAST="$DIST/appcast.xml"
-gh release download --repo "$GITHUB_REPO" --pattern appcast.xml --dir "$DIST" --clobber >/dev/null 2>&1 \
-  || info "  (no previous appcast found — creating a new one)"
+APPCAST="$DIST/$APPCAST_ASSET"
+gh release download "$APPCAST_TAG" --repo "$RELEASE_REPO" --pattern "$APPCAST_ASSET" \
+  --dir "$DIST" --clobber >/dev/null 2>&1 \
+  || info "  (no previous $APPCAST_ASSET found — creating a new one)"
 python3 "$SCRIPT_DIR/update_appcast.py" \
-  --appcast "$APPCAST" --version "$VERSION" --build "$BUILD" \
-  --url "https://github.com/$GITHUB_REPO/releases/download/$TAG/$APP_NAME-$VERSION.zip" \
-  --signature "$ED_SIG" --length "$LENGTH" --notes-file "$NOTES_PATH"
+  --appcast "$APPCAST" \
+  --title "$APP_NAME" \
+  --version "$VERSION" \
+  --build "$BUILD" \
+  --url "https://github.com/$RELEASE_REPO/releases/download/$RELEASE_TAG/$APP_NAME-$VERSION.zip" \
+  --signature "$ED_SIG" \
+  --length "$LENGTH" \
+  --notes-file "$NOTES_PATH"
 
 if [[ "$PUBLISH" -ne 1 ]]; then
   restore_project_yml
@@ -207,13 +224,29 @@ fi
 rm -f "$PROJECT_YML_BAK"
 
 # --- 9. Publish -------------------------------------------------------------------------------
-info "[8/8] Tagging and publishing GitHub Release $TAG..."
+info "[8/8] Tagging and publishing GitHub Release $RELEASE_TAG..."
 git add project.yml
 git commit -m "chore(release): $VERSION ($BUILD)"
-git tag -a "$TAG" -m "$APP_NAME $VERSION"
-git push origin main "$TAG"
-gh release create "$TAG" "$DMG" "$ZIP" "$APPCAST" \
-  --repo "$GITHUB_REPO" --title "$APP_NAME $VERSION" --notes-file "$NOTES_PATH" --latest
+git tag -a "$LOCAL_TAG" -m "$APP_NAME $VERSION"
+git push origin main "$LOCAL_TAG"
 
-ok "Released $APP_NAME $VERSION — users will receive it within 24h."
-echo "  https://github.com/$GITHUB_REPO/releases/tag/$TAG"
+gh release create "$RELEASE_TAG" "$DMG" "$ZIP" \
+  --repo "$RELEASE_REPO" \
+  --title "$APP_NAME $VERSION" \
+  --notes-file "$NOTES_PATH" \
+  --latest=false
+
+if gh release view "$APPCAST_TAG" --repo "$RELEASE_REPO" >/dev/null 2>&1; then
+  gh release upload "$APPCAST_TAG" "$APPCAST" --repo "$RELEASE_REPO" --clobber
+else
+  gh release create "$APPCAST_TAG" "$APPCAST" \
+    --repo "$RELEASE_REPO" \
+    --title "Sparkle Appcasts" \
+    --notes "Rolling Sparkle 2 appcast feeds for Helvet macOS apps." \
+    --prerelease \
+    --latest=false
+fi
+
+ok "Released $APP_NAME $VERSION — Sparkle feed updated at:"
+echo "  https://github.com/$RELEASE_REPO/releases/tag/$RELEASE_TAG"
+echo "  https://github.com/$RELEASE_REPO/releases/download/$APPCAST_TAG/$APPCAST_ASSET"

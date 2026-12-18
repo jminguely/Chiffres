@@ -5,8 +5,11 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 
 # --- Configuration (override via environment) -------------------------------------------------
-GITHUB_REPO="${GITHUB_REPO:-jminguely/Chiffres}"
-NOTARY_PROFILE="${NOTARY_PROFILE:-chiffres-notary}"        # `xcrun notarytool store-credentials` profile name
+RELEASE_REPO="${RELEASE_REPO:-jminguely/helvet}"
+RELEASE_TAG_PREFIX="${RELEASE_TAG_PREFIX:-chiffres-v}"
+APPCAST_TAG="${APPCAST_TAG:-appcasts}"
+APPCAST_ASSET="${APPCAST_ASSET:-chiffres.xml}"
+NOTARY_PROFILE="${NOTARY_PROFILE:-helvet-notary}"         # `xcrun notarytool store-credentials` profile name
 SPARKLE_ACCOUNT="${SPARKLE_ACCOUNT:-ch.minguely.Chiffres}" # Keychain account of the Sparkle EdDSA key
 APP_NAME="Chiffres"
 IOS_SCHEME="ChiffresIOS"

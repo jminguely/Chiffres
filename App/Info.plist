@@ -46,7 +46,7 @@
 	<key>SUEnableAutomaticChecks</key>
 	<true/>
 	<key>SUFeedURL</key>
-	<string>https://github.com/jminguely/Chiffres/releases/latest/download/appcast.xml</string>
+	<string>https://github.com/jminguely/helvet/releases/download/appcasts/chiffres.xml</string>
 	<key>SUPublicEDKey</key>
 	<string>Itq0fcSvcNrpfMtYgSNddQPiR25Z3+MPGLe2C1DNquY=</string>
 	<key>SUScheduledCheckInterval</key>

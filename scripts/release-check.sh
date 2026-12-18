@@ -15,7 +15,7 @@ check() { # check <label> <command...>
 echo "Chiffres release preflight"
 echo
 
-for tool in xcodegen xcodebuild gh python3 hdiutil ditto; do
+for tool in xcodegen xcodebuild gh python3 hdiutil ditto codesign lipo; do
   check "tool: $tool" command -v "$tool"
 done
 
@@ -52,12 +52,12 @@ fi
 
 if gh auth status >/dev/null 2>&1; then
   ok "gh authenticated"
-  VISIBILITY="$(gh repo view "$GITHUB_REPO" --json visibility -q .visibility 2>/dev/null || true)"
+  VISIBILITY="$(gh repo view "$RELEASE_REPO" --json visibility -q .visibility 2>/dev/null || true)"
   if [[ "$VISIBILITY" == "PUBLIC" ]]; then
-    ok "$GITHUB_REPO is public (updates can be downloaded without credentials)"
+    ok "$RELEASE_REPO is public (updates can be downloaded without credentials)"
   else
-    echo "✗ $GITHUB_REPO is '${VISIBILITY:-unknown}'. The in-app updater needs a PUBLIC repo."
-    echo "    Make it public: gh repo edit $GITHUB_REPO --visibility public --accept-visibility-change-consequences"
+    echo "✗ $RELEASE_REPO is '${VISIBILITY:-unknown}'. Sparkle needs a PUBLIC repo for appcast & release downloads."
+    echo "    Make it public: gh repo edit $RELEASE_REPO --visibility public --accept-visibility-change-consequences"
     FAILED=1
   fi
 else
