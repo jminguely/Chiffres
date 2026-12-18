@@ -29,6 +29,8 @@ struct ContentView: View {
                     switch appState.selectedSection {
                     case .dashboard:
                         DashboardView()
+                    case .revenue:
+                        RevenueView()
                     case .estimates:
                         DocumentsListView(kind: .estimate)
                     case .invoices:
@@ -168,6 +170,7 @@ struct ContentView: View {
                 VStack(alignment: .leading, spacing: 18) {
                     railSection("Overview") {
                         railRow(.dashboard)
+                        railRow(.revenue)
                     }
 
                     railSection("Billing") {

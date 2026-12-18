@@ -25,3 +25,17 @@ FIRST VIEWPORT: Custom branded left navigation rail (224pt, subtle neutral contr
 FORM: SBB Timetable & Clock (position 1 of 7, IMPECCABLE'S PICK), seed:0ce9d4a052b5b39e.
 
 FINISH: unreviewed and undocumented is unfinished; this build ends with the finish review, the verdict, DESIGN.md, and every shipping raster carrying its provenance.
+
+## Revenue direction contract
+
+THESIS: Revenue is a precision ledger for explaining earned cash flow, not a decorative analytics dashboard; one synchronized filter state drives every figure.
+
+OWN-WORLD: Extend the established adaptive monochrome workspace with a single divided KPI strip, hairline chart grid, ink-and-vermilion-free data series, tabular figures, and flat bordered sections rather than nested card stacks.
+
+STORY: A freelancer can open the page, see the current year’s collected HT revenue immediately, compare it with invoiced amounts, identify the contributing clients and audit every converted payment without leaving the workspace.
+
+FIRST VIEWPORT: After the Revenue heading, a compact filter timetable (preset, dates, client, granularity) sits above a divided financial summary; the full-width collection chart follows, with the Top Clients ranking and paginated payment ledger beneath it. CSV is the one primary action in the header.
+
+FORM: SBB Timetable & Clock adapted to analytical cash flow; seed: none (pinned) by the user-approved KPI → chart → client/detail hierarchy.
+
+FINISH: unreviewed and undocumented is unfinished; this build ends with the finish review, the verdict, DESIGN.md, and every shipping raster carrying its provenance.

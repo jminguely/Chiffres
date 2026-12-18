@@ -10,6 +10,7 @@ typealias Document = ChiffresCore.Document
 
 enum SidebarSection: String, CaseIterable, Identifiable {
     case dashboard
+    case revenue
     case estimates
     case invoices
     case recurring
@@ -27,6 +28,7 @@ enum SidebarSection: String, CaseIterable, Identifiable {
     var title: String {
         switch self {
         case .dashboard: return "Dashboard"
+        case .revenue: return "Revenue"
         case .estimates: return "Estimates"
         case .invoices: return "Invoices"
         case .recurring: return "Recurring"
@@ -44,6 +46,7 @@ enum SidebarSection: String, CaseIterable, Identifiable {
     var systemImage: String {
         switch self {
         case .dashboard: return "square.grid.2x2"
+        case .revenue: return "chart.line.uptrend.xyaxis"
         case .estimates: return "doc.text"
         case .invoices: return "doc.plaintext"
         case .recurring: return "arrow.triangle.2.circlepath"

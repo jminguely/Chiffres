@@ -30,6 +30,7 @@ Local-first, Swiss-specific alternative to cloud invoicing tools, and a successo
 
 - Estimates and invoices with line items (cost, group, title, subtotal, percentage discount/surcharge, note, page break, catalog), deposit conversion, payment logging, Swiss VAT toggle.
 - Layout editor, vouchers, dashboard, recurring templates, time log, expenses, Grand Livre exports.
+- macOS Revenue analytics with cash-basis HT/TTC totals, invoice comparisons, client/date filters, historical CHF conversion, drill-down, paginated payments and CSV export.
 - Constraints to preserve: local-first storage, GrandTotal compatibility, Swiss conventions (TVA, QR-bill, CHF formatting), FR/EN/DE document languages.
 - The app UI itself is in English while documents are multilingual.
 - iOS/iPadOS companion scope: receipt scanning (camera + PDF/photo import + Share Extension + on-device Swiss QR-bill/OCR prefill), expense review, invoice/estimate browsing & PDF sharing, quick payment logging, and YTD dashboard via read-only SQLite + conflict-free append-only `.chiffres/inbox/`.
